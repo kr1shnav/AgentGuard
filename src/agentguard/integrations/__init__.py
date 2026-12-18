@@ -1,2 +1,1 @@
 """Optional integrations for AgentGuard."""
-
