@@ -19,3 +19,7 @@ class TraceNotFoundError(AgentGuardError):
 
 class IntegrationError(AgentGuardError):
     """Raised when an integration cannot capture or normalize an event."""
+
+
+class InvalidStateTransitionError(AgentGuardError):
+    """Raised when a lifecycle transition is not allowed from the current state."""
