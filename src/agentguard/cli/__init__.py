@@ -74,16 +74,13 @@ def list_runs(ctx: typer.Context) -> None:
             if not run_ids:
                 console.print("No persisted runs found.")
                 return
-            table = Table("Run ID", "Agent", "Status", "Started", title="Persisted runs")
+            console.print("Persisted runs:")
             for run_id in run_ids:
                 run = storage.get_run(run_id)
-                table.add_row(
-                    str(run.id),
-                    run.agent_name,
-                    str(run.status),
-                    run.started_at.isoformat() if run.started_at else "-",
+                console.print(
+                    f"Run ID {run.id} | Agent {run.agent_name} | Status {run.status} | "
+                    f"Started {run.started_at.isoformat() if run.started_at else '-'}"
                 )
-            console.print(table)
         except StorageError as exc:
             _error(str(exc))
 
