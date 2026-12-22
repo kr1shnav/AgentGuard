@@ -9,10 +9,11 @@ flowchart TD
     A[AI Agent] --> B[Framework Integration Adapter]
     B --> C[Event Normalization]
     C --> D[Event Dispatcher]
-    D --> E[AgentGuard Core]
-    E --> F[Trace Recorder]
-    F --> G[Storage Backend]
-    G --> H[CLI / Dashboard]
+    D --> E[Tracing Service]
+    E --> F[AgentGuard Core / lifecycle]
+    E --> G[Trace Recorder]
+    E --> H[Storage Backend]
+    H --> I[CLI / Dashboard]
 ```
 
 The first planned adapter is for LangGraph. LangGraph remains an optional integration and is not a dependency of the core framework.
@@ -65,11 +66,11 @@ The core owns domain rules such as lifecycle validity, execution relationships, 
 
 ### Trace recorder
 
-The trace recorder consumes normalized events and builds structured traces. It handles event ordering, relationships between steps and tool calls, and execution lifecycle transitions. The recorder should tolerate synchronous and asynchronous event arrival according to the ordering guarantees provided by the adapter and dispatcher.
+The trace recorder consumes normalized events and builds in-memory event traces. It owns per-run event ordering and tolerates synchronous and asynchronous event arrival according to the ordering guarantees provided by the adapter and dispatcher. Core lifecycle functions remain responsible for valid execution transitions; richer step and tool-call relationships are future capture work.
 
 ### Storage
 
-Storage persists normalized runs and traces independently of the framework integration that produced them. SQLite is the planned local persistence backend, accessed through the storage boundary. Storage APIs should accept AgentGuard domain data rather than framework objects, allowing other backends to be considered later without changing adapters or the core.
+Storage persists normalized runs and traces independently of the framework integration that produced them. SQLite is the initial local persistence backend, accessed through the storage boundary. Storage APIs should accept AgentGuard domain data rather than framework objects, allowing other backends to be considered later without changing adapters or the core.
 
 ### CLI and dashboard
 
@@ -81,9 +82,9 @@ The CLI and future dashboard consume stored AgentGuard data for test execution, 
 2. The selected framework adapter attaches through a supported public integration point.
 3. The adapter observes available lifecycle, step, and tool-call signals.
 4. The normalization layer maps those signals to AgentGuard events while retaining timestamps, ordering, and relationships.
-5. The dispatcher forwards normalized events to the framework-independent core.
-6. The core and trace recorder construct the `AgentRun`, `Trace`, `TraceStep`, `ToolCall`, and `RunStatus` domain state.
-7. The storage backend persists the resulting run and trace data.
+5. The dispatcher forwards normalized events to the tracing service.
+6. The tracing service coordinates core lifecycle transitions, the trace recorder, and storage.
+7. The storage backend persists the resulting run and normalized events. `TraceStep` and `ToolCall` remain available domain concepts for future capture and persistence expansion.
 8. The CLI or dashboard reads the stored data for inspection and comparison.
 
 The capture path is observational. AgentGuard should not change the agent's execution semantics or require the agent to use a particular LLM provider.

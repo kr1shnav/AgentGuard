@@ -2,19 +2,20 @@
 
 ## Overview
 
-AgentGuard integrations observe framework-specific execution signals and convert them into a common event stream. The normalized stream is the boundary between optional framework integrations and the framework-independent core. It allows tracing and future storage, testing, and reporting features to consume one stable representation without importing a framework.
+AgentGuard integrations observe framework-specific execution signals and convert them into a common event stream. The normalized stream is the boundary between optional framework integrations and the framework-independent core. It allows tracing, storage, testing, and future reporting features to consume one stable representation without importing a framework.
 
 ```mermaid
 flowchart TD
     F[Framework execution] --> A[Integration adapter]
     A --> M[Event mapper / normalizer]
     M --> D[Event dispatcher]
-    D --> R[Trace recorder]
-    R --> T[Normalized TraceEvent]
-    T --> S[Storage - future component]
+    D --> O[Tracing service]
+    O --> R[Trace recorder]
+    R --> T[Sequenced TraceEvent]
+    O --> S[Storage backend]
 ```
 
-The adapter observes execution through supported public integration points. Mapping and dispatch then carry normalized events into the recorder, which appends them to the trace associated with the run. Storage is intentionally outside this step.
+The adapter observes execution through supported public integration points. Mapping and dispatch carry normalized events to the tracing service, which asks the recorder to assign sequence numbers and persists the returned event through the storage boundary. Storage remains replaceable and framework-independent.
 
 ## Standard event taxonomy
 
@@ -70,7 +71,7 @@ Concurrent event production must enter the recorder through a concurrency-safe a
 3. Unsupported or unmappable signals are handled explicitly. They may be omitted when they are irrelevant, or retained as `custom` with an `unsupported` marker and source metadata. They must not corrupt run lifecycle state or fail a run solely because an unrelated event is unknown.
 4. The mapper validates that the resulting envelope has a run identifier, non-negative sequence input where applicable, non-empty event type, timezone-aware timestamp, and mapping-compatible payload. The recorder remains the authority for final sequence assignment.
 5. The dispatcher routes the normalized event without framework-specific branching or persistence policy.
-6. The recorder accepts the event, assigns sequence, and applies the relevant trace/lifecycle effects. The normalized `TraceEvent` is then available for future storage.
+6. The tracing service asks the recorder to accept the event and assign sequence, then persists that exact returned `TraceEvent` through `StorageBackend`.
 
 The adapter captures and translates observations; it does not own core execution lifecycle logic, persistence, assertions, or regression behavior. Lifecycle validity remains in the core domain and lifecycle services.
 
@@ -90,7 +91,7 @@ Provides the routing boundary from normalized capture to core consumers such as 
 
 ### Trace recorder
 
-Accepts normalized events, atomically assigns recorder sequence numbers, appends immutable `TraceEvent` records, and coordinates trace relationships and lifecycle effects. It is the owner of recorder ordering, while the core lifecycle rules remain the authority for valid run, step, and tool transitions.
+Accepts normalized events, atomically assigns recorder sequence numbers, and appends immutable `TraceEvent` records to in-memory histories. It is the owner of recorder ordering; core lifecycle rules remain the authority for valid run, step, and tool transitions, and richer relationships remain future capture work.
 
 ### `TraceEvent` domain model
 
@@ -99,8 +100,9 @@ Defines the validated, framework-neutral event record: UUID identity, run and op
 Dependency direction is one-way:
 
 ```text
-framework -> adapter -> mapper -> dispatcher -> recorder -> core/domain
-                                                         -> future storage
+framework -> adapter -> mapper -> dispatcher -> tracing service
+                                              -> recorder / core/domain
+                                              -> storage
 ```
 
 Core remains framework-independent. No direct LangGraph dependency, database implementation, monkey-patching, or private framework API is part of this architecture.
@@ -126,9 +128,9 @@ Later storage or dispatch policy can use a compound deduplication key such as in
 ## Architectural constraints
 
 - Keep the core framework-independent and free of direct LangGraph dependencies.
-- Do not implement a database or storage backend in this step.
+- Keep database-specific behavior behind the storage boundary.
 - Do not use monkey-patching or private framework APIs.
 - Preserve async compatibility and safe concurrent acceptance.
 - Preserve the existing domain model decisions, especially string `event_type` and the `TraceEvent` field set.
 - Keep the common event contract small; use `payload` for extensible integration metadata.
-- Do not implement the dispatcher, recorder, mapper, or framework adapters as part of this documentation step.
+- Keep framework adapters and event mapping separate from tracing orchestration.

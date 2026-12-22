@@ -2,7 +2,7 @@
 
 ## Purpose and current state
 
-This document defines how AgentGuard tracing and durable storage should work together. It describes a future orchestration layer; it does not implement that layer or change the existing dispatcher, recorder, storage protocol, SQLite backend, domain models, or lifecycle functions.
+This document defines how AgentGuard tracing and durable storage work together. The orchestration layer described here is implemented by `TracingService`; the document records its contract and consistency boundaries without changing the existing dispatcher, recorder, storage protocol, SQLite backend, domain models, or lifecycle functions.
 
 The current components are intentionally separate:
 
@@ -48,14 +48,14 @@ The protocol is the persistence boundary. It saves `AgentRun` and recorder-produ
 
 The current backend is a synchronous, per-instance SQLite implementation. Each write is transactional. It stores runs and events, uses a foreign key from event to run, enforces event ID and `(run_id, sequence)` uniqueness, serializes JSON and timezone-aware timestamps explicitly, and returns newly materialized domain objects. Missing records raise `StorageNotFoundError`; database/serialization failures become `StorageError`.
 
-### Proposed orchestration/service layer
+### TracingService
 
 The orchestration layer coordinates the components without making either the recorder or storage aware of the other implementation. It owns the application-level ordering between lifecycle persistence, recording, and event persistence. It should accept only AgentGuard domain types and depend on the `StorageBackend` protocol, not on SQLite or a framework.
 
 ```mermaid
 flowchart TD
     F[Framework adapter / normalizer] --> D[EventDispatcher]
-    D --> O[TracingStorageCoordinator - proposed]
+    D --> O[TracingService]
     O --> R[TraceRecorder]
     O --> S[StorageBackend]
     S --> DB[(SQLite today / other backend later)]
@@ -154,12 +154,12 @@ A run must be saved before its events because the current backend enforces the e
 
 The current `StorageBackend` and `SQLiteStorageBackend` are synchronous. An async adapter may use the dispatcher’s async API, but it must not perform unbounded blocking storage work directly on an active event loop. A future async orchestration boundary or explicitly managed executor may be added when required. That is an execution concern, not a reason to add an async method to the current protocol now.
 
-## Proposed orchestration API
+## TracingService API
 
-The following is a proposed API only; no class or module is implemented in this step. Names are illustrative and intentionally minimal:
+The following API is implemented in `agentguard.tracing.service` and exported from `agentguard.tracing`:
 
 ```python
-class TracingStorageCoordinator:
+class TracingService:
     def start_run(self, run: AgentRun) -> None: ...
     def record_event(self, event: TraceEvent) -> TraceEvent: ...
     def complete_run(self, run: AgentRun) -> AgentRun: ...
@@ -167,15 +167,17 @@ class TracingStorageCoordinator:
     def cancel_run(self, run: AgentRun) -> AgentRun: ...
     def timeout_run(self, run: AgentRun) -> AgentRun: ...
     def get_live_trace(self, run_id: UUID) -> Trace: ...
-    def get_persisted_trace(self, run_id: UUID) -> Trace: ...
+    def get_trace(self, run_id: UUID) -> Trace: ...
+    def get_events(self, run_id: UUID) -> tuple[TraceEvent, ...]: ...
+    def get_run(self, run_id: UUID) -> AgentRun: ...
 ```
 
-Proposed behavior:
+Behavior:
 
 - `start_run` validates/persists the supplied run and returns no event state.
 - `record_event` records first, persists the returned sequenced event, and returns that event only after both operations succeed.
 - Lifecycle methods apply the existing core lifecycle function, persist the replacement run, and return the replacement. They must not reimplement transition rules.
-- `get_live_trace` reads from `TraceRecorder`; `get_persisted_trace` reads from `StorageBackend`.
+- `get_live_trace` reads from `TraceRecorder`; `get_trace`, `get_events`, and `get_run` read from `StorageBackend`.
 - A future `reconcile_event(recorded_event)` may retry or inspect a known recorded event, but should not be part of the initial API until duplicate/idempotency policy is defined.
 
 Existing APIs remain unchanged: `EventDispatcher.dispatch`/`dispatch_async`, all `TraceRecorder` methods, all `StorageBackend` methods, `SQLiteStorageBackend.close`, and core lifecycle functions retain their current responsibilities and signatures.

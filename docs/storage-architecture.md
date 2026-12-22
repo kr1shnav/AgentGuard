@@ -4,15 +4,16 @@
 
 Storage is the durable boundary for AgentGuard execution history. It persists validated AgentGuard domain data produced by the core and `TraceRecorder`, then makes that history available to the CLI, dashboard, tests, and future reporting features. Storage is not responsible for observing frameworks, normalizing events, assigning recorder sequence numbers, or enforcing execution lifecycle transitions.
 
-This document defines the architecture for persistent storage before a backend is implemented. It does not add a database, storage classes, migrations, or dependencies.
+This document defines the persistent storage architecture and the boundary implemented by the initial SQLite backend. Additional backends, migrations, and query features remain future work.
 
 ```mermaid
 flowchart LR
     F[Framework] --> A[Integration adapter]
     A --> N[Event mapper / normalizer]
     N --> D[Event dispatcher]
-    D --> R[TraceRecorder]
-    R --> W[Storage boundary]
+    D --> T[TracingService]
+    T --> R[TraceRecorder]
+    T --> W[Storage boundary]
     W --> DB[(Persistent backend)]
     W --> Q[Queries / history reads]
     Q --> C[CLI / dashboard / tests]
@@ -33,6 +34,8 @@ The storage layer owns:
 - Translating backend failures into storage-specific errors at the storage boundary.
 - Supporting future queries such as run filtering, event-type filtering, time ranges, and regression-oriented history selection.
 
+The current SQLite backend implements the run and event portions of this boundary. Step and tool-call persistence remain part of the forward-compatible storage design and are not represented by SQLite tables yet.
+
 The storage layer does not own:
 
 - Domain validation or lifecycle transitions; those remain in the core models and lifecycle functions.
@@ -49,9 +52,9 @@ Storage APIs accept AgentGuard domain models or small persistence-neutral query 
 
 The dispatcher and recorder may be used without storage. In-memory tracing therefore remains useful for tests and short-lived inspection. A storage consumer can subscribe to dispatched events or persist recorder snapshots, but it must not become the owner of sequence assignment. Storage is downstream of the recorder and is replaceable without changing integrations or core domain models.
 
-## Proposed storage interface
+## Storage interface
 
-The first persistent implementation needs a deliberately small interface. Exact Python protocols and backend-specific repository classes should be introduced with the implementation, not prematurely in this documentation step.
+The implemented `StorageBackend` protocol is deliberately small. Backend-specific classes remain behind the protocol, and callers exchange AgentGuard domain models rather than framework objects.
 
 Essential operations:
 
@@ -124,14 +127,14 @@ The existing `TraceNotFoundError` is appropriate for a domain-level request for 
 
 | Backend | Development complexity | Local usability | Concurrency | Persistence | Deployment and scale |
 | --- | --- | --- | --- | --- | --- |
-| SQLite | Low; fits the planned local SQLAlchemy boundary and needs no server. | Excellent; one local file and simple setup. | Good for local and moderate write workloads with transaction discipline; single-writer constraints require care. | Durable local persistence. | Excellent for SDK/CLI and single-node deployments; limited for many distributed writers. |
+| SQLite | Low; fits the existing SQLAlchemy boundary and needs no server. | Excellent; one local file and simple setup. | Good for local and moderate write workloads with transaction discipline; single-writer constraints require care. | Durable local persistence. | Excellent for SDK/CLI and single-node deployments; limited for many distributed writers. |
 | PostgreSQL | Higher; requires server configuration, operational setup, and deployment credentials. | Moderate to poor for a zero-setup SDK. | Strong transactional concurrency and multi-writer behavior. | Durable service-managed persistence. | Best for shared deployments, teams, and future high-volume querying. |
 | JSON/file-based | Very low initially, but consistency and indexing logic become application work. | Excellent for inspection and simple export. | Weak for concurrent writers without substantial locking and atomic-file design. | Durable but vulnerable to partial writes and large-file costs. | Poor for multi-user and query-heavy deployments; useful as an export format. |
 | In-memory | Minimal; already provided by `TraceRecorder`. | Excellent for tests and ephemeral runs. | Safe only within the recorder instance; no process-level durability. | None across process restarts. | Not suitable as persistent storage; useful as a test double and capture buffer. |
 
 ## Recommended initial backend
 
-Use SQLite as the first persistent backend, behind the storage boundary and using the existing planned SQLAlchemy dependency when implementation begins. It provides durable local history, transactional integrity, relational constraints for run/trace/event relationships, and useful querying without requiring a server. It also matches AgentGuard's SDK and CLI orientation.
+Use SQLite as the first persistent backend, behind the storage boundary and using the existing SQLAlchemy dependency. It provides durable local history, transactional integrity, relational constraints for run/event relationships, and useful querying without requiring a server. It also matches AgentGuard's SDK and CLI orientation.
 
 SQLite is not a claim that it is the final deployment backend. The interface must keep PostgreSQL viable for shared or higher-concurrency deployments. Backend-specific SQL, connection setup, and migration details must stay in the storage implementation so adopting PostgreSQL later does not change adapters, the dispatcher, the recorder, or the core domain models.
 
