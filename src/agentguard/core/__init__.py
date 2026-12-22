@@ -1,6 +1,6 @@
 """Framework-independent core concepts for AgentGuard."""
 
-from agentguard.core.enums import RunStatus, StepStatus, StepType, ToolCallStatus
+from agentguard.core.enums import EventType, RunStatus, StepStatus, StepType, ToolCallStatus
 from agentguard.core.exceptions import (
     AgentGuardError,
     IntegrationError,
@@ -28,6 +28,7 @@ from agentguard.core.models import AgentRun, ToolCall, Trace, TraceEvent, TraceS
 __all__ = [
     "AgentGuardError",
     "AgentRun",
+    "EventType",
     "IntegrationError",
     "InvalidStateTransitionError",
     "RunNotFoundError",

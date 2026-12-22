@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
+from agentguard.core import EventType
 from agentguard.core.exceptions import (
     AgentGuardError,
     IntegrationError,
@@ -47,6 +48,29 @@ def test_valid_models_and_relationships() -> None:
     assert step.trace_id == trace.id
     assert event.run_id == run.id
     assert event.step_id == step.id
+
+
+def test_trace_event_accepts_event_type_enum_and_serializes_as_string() -> None:
+    event = TraceEvent(
+        run_id=uuid4(),
+        sequence=0,
+        event_type=EventType.RUN_STARTED,
+        timestamp=datetime.now(UTC),
+    )
+
+    assert event.event_type == "run_started"
+    assert event.model_dump(mode="json")["event_type"] == "run_started"
+
+
+def test_trace_event_accepts_arbitrary_custom_event_strings() -> None:
+    event = TraceEvent(
+        run_id=uuid4(),
+        sequence=0,
+        event_type="provider_specific.signal",
+        timestamp=datetime.now(UTC),
+    )
+
+    assert event.event_type == "provider_specific.signal"
 
 
 @pytest.mark.parametrize(

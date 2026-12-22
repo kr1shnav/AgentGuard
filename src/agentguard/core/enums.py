@@ -40,3 +40,20 @@ class ToolCallStatus(StrEnum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+
+
+class EventType(StrEnum):
+    """Standard categories for normalized trace events."""
+
+    RUN_STARTED = "run_started"
+    RUN_COMPLETED = "run_completed"
+    RUN_FAILED = "run_failed"
+    LLM_STARTED = "llm_started"
+    LLM_COMPLETED = "llm_completed"
+    TOOL_STARTED = "tool_started"
+    TOOL_COMPLETED = "tool_completed"
+    TOOL_FAILED = "tool_failed"
+    STEP_STARTED = "step_started"
+    STEP_COMPLETED = "step_completed"
+    AGENT_MESSAGE = "agent_message"
+    CUSTOM = "custom"
