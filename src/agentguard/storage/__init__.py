@@ -2,5 +2,6 @@
 
 from agentguard.storage.exceptions import StorageError, StorageNotFoundError
 from agentguard.storage.protocol import StorageBackend
+from agentguard.storage.sqlite import SQLiteStorageBackend
 
-__all__ = ["StorageBackend", "StorageError", "StorageNotFoundError"]
+__all__ = ["SQLiteStorageBackend", "StorageBackend", "StorageError", "StorageNotFoundError"]
