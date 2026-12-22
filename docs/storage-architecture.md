@@ -1,0 +1,142 @@
+# Storage Architecture
+
+## Purpose and scope
+
+Storage is the durable boundary for AgentGuard execution history. It persists validated AgentGuard domain data produced by the core and `TraceRecorder`, then makes that history available to the CLI, dashboard, tests, and future reporting features. Storage is not responsible for observing frameworks, normalizing events, assigning recorder sequence numbers, or enforcing execution lifecycle transitions.
+
+This document defines the architecture for persistent storage before a backend is implemented. It does not add a database, storage classes, migrations, or dependencies.
+
+```mermaid
+flowchart LR
+    F[Framework] --> A[Integration adapter]
+    A --> N[Event mapper / normalizer]
+    N --> D[Event dispatcher]
+    D --> R[TraceRecorder]
+    R --> W[Storage boundary]
+    W --> DB[(Persistent backend)]
+    W --> Q[Queries / history reads]
+    Q --> C[CLI / dashboard / tests]
+```
+
+The dependency direction remains one-way: framework integrations produce normalized domain data; storage consumes that data and exposes persistence-oriented operations. Storage must not reach back into an adapter or reconstruct execution by inspecting framework objects.
+
+## Storage responsibilities
+
+The storage layer owns:
+
+- Persisting `AgentRun` records and their lifecycle fields.
+- Persisting `Trace`, `TraceEvent`, `TraceStep`, and `ToolCall` data in a form that preserves their relationships.
+- Appending or saving recorder-produced events without changing their `id`, `run_id`, `step_id`, `sequence`, timestamp, event type, or payload.
+- Retrieving complete or filtered execution history by stable AgentGuard identifiers.
+- Maintaining referential integrity and detecting storage-level conflicts or corruption.
+- Defining transaction boundaries for groups of related writes.
+- Translating backend failures into storage-specific errors at the storage boundary.
+- Supporting future queries such as run filtering, event-type filtering, time ranges, and regression-oriented history selection.
+
+The storage layer does not own:
+
+- Domain validation or lifecycle transitions; those remain in the core models and lifecycle functions.
+- Event-type mapping, framework capture, or adapter dependency handling.
+- Event routing; `EventDispatcher` delivers events to consumers.
+- Recorder ordering; `TraceRecorder` assigns per-run sequence numbers and creates in-memory history.
+- Presentation, formatting, dashboard state, or CLI-specific filtering policy.
+
+The initial persistence path should save the `AgentRun` and its associated records after domain validation, and append normalized events as they are accepted. A later implementation may batch writes, but batching must not alter event identity or recorder acceptance order.
+
+## Architectural boundaries
+
+Storage APIs accept AgentGuard domain models or small persistence-neutral query values. They must not accept framework-specific callback objects, LangGraph nodes, provider response objects, or private framework state. The core remains free of SQLite, SQLAlchemy, PostgreSQL, and framework imports; backend dependencies belong behind the storage package boundary.
+
+The dispatcher and recorder may be used without storage. In-memory tracing therefore remains useful for tests and short-lived inspection. A storage consumer can subscribe to dispatched events or persist recorder snapshots, but it must not become the owner of sequence assignment. Storage is downstream of the recorder and is replaceable without changing integrations or core domain models.
+
+## Proposed storage interface
+
+The first persistent implementation needs a deliberately small interface. Exact Python protocols and backend-specific repository classes should be introduced with the implementation, not prematurely in this documentation step.
+
+Essential operations:
+
+| Operation | Purpose |
+| --- | --- |
+| Save or upsert run | Persist an `AgentRun` and its current lifecycle state. The implementation must define whether repeated saves are idempotent by `AgentRun.id`. |
+| Append event | Persist one recorder-produced `TraceEvent`, preserving its identity and sequence. Duplicate handling must be explicit and must not silently renumber an event. |
+| Get run | Retrieve an `AgentRun` by ID, or report that it does not exist. |
+| Get events | Retrieve a run's events in recorder sequence order, optionally with future filters. |
+| Get trace | Retrieve a complete `Trace` projection for a run, including recorded steps and events where available. |
+| List run IDs | Support history discovery and pagination in a future implementation. |
+| Clear/delete history | Remove one run's related records under a defined transaction, or provide an explicit retention/deletion operation. |
+
+`Save trace` can be useful as a convenience for importing a complete recorder snapshot, but it should delegate to the same run/event/step persistence rules rather than create a second consistency path. Step and tool-call save operations become essential when the recorder begins producing those records; they need not be separate public operations if a validated trace write is the chosen boundary.
+
+Transactions, filtering, pagination, and retention policies should be implemented behind this small interface. A generic query language, unit-of-work framework, or repository hierarchy is not required for the initial backend.
+
+## Data ownership and relationships
+
+The domain model is the source of meaning; storage is the durable representation. A conceptual relational layout is:
+
+```text
+AgentRun (id)
+  └── Trace / execution history (run_id)
+        ├── TraceEvent (id, run_id, optional step_id, sequence)
+        └── TraceStep (id, trace_id, optional parent_step_id)
+              └── ToolCall (id, step_id)
+```
+
+The current models use these relationships explicitly: `TraceEvent.run_id` links an event to a run, `TraceEvent.step_id` optionally links it to a step, `TraceStep.trace_id` links a step to a trace, and `ToolCall.step_id` links a tool call to a step. Storage must preserve optional relationships rather than inventing missing `AgentRun`, `TraceStep`, or tool records. The current recorder returns a `Trace` with an empty `steps` collection when no steps have been recorded; persistence should preserve that meaning.
+
+Events are ordered by `sequence` within a run. The stored event identity is `TraceEvent.id`; the source framework identifier, when available, remains payload metadata for future deduplication policy. A backend may enforce uniqueness for `(run_id, sequence)` and `id`, provided conflict handling is explicit and does not rewrite accepted events.
+
+## Concurrency and transaction strategy
+
+The recorder is the authority for deterministic acceptance order. Storage must use the sequence already assigned by the recorder and must not derive ordering from database insertion time or timestamps. Concurrent producers should be serialized at the recorder boundary; concurrent storage consumers must use transactions and appropriate locking or unique constraints so an event is not partially written or silently duplicated.
+
+For an initial SQLite backend:
+
+1. Validate domain objects before persistence.
+2. Write a run and its related records in a transaction when a complete snapshot is saved.
+3. Append an event in its own short transaction when events are persisted incrementally.
+4. Commit only after all rows and relationship checks for that operation succeed.
+5. Roll back the complete operation on failure and surface a storage error with the run/event context.
+
+An event accepted by the recorder but rejected by storage must remain observable as a storage failure; it must not be silently discarded or assigned a new sequence. Retry behavior belongs to a later integration policy and must be idempotent by event identity where retries are introduced. Storage I/O must have synchronous and asynchronous usage paths that do not block an active event loop: async agent capture should use an async-compatible storage call or an explicitly managed execution boundary, not perform unbounded synchronous database work inside a coroutine.
+
+Snapshot reads should return newly materialized domain objects or immutable/read-only results, not mutable references to a storage session or internal cache. A complete trace read should be coherent with its transaction isolation level: it must not combine a run from one state with events from an incompatible partial write.
+
+## Serialization and schema evolution
+
+Persistence serialization must round-trip the validated domain fields:
+
+- UUIDs use a stable canonical representation.
+- Timezone-aware datetimes retain their offset or are normalized by an explicit, documented UTC policy.
+- `RunStatus`, `StepStatus`, `StepType`, `ToolCallStatus`, and `EventType` values serialize using their string values.
+- `TraceEvent.event_type` remains an unrestricted string so custom event types remain compatible.
+- Payload, metadata, tool input, and tool output retain JSON-compatible structure without provider-specific columns in the core schema.
+- Optional IDs and timestamps remain nullable where the domain model permits them.
+
+The storage schema should be versioned independently from application releases and changed through explicit migrations. Migrations must preserve existing event IDs, run IDs, sequence values, timestamps, and payloads. New payload fields should generally be additive. If a future model change needs a column transformation, the migration must provide a backward-compatible read or a clear upgrade boundary rather than silently dropping unknown metadata.
+
+## Storage error handling
+
+Validation errors should be raised before a write reaches the backend. Backend connectivity, constraint, serialization, transaction, and migration failures should be translated into narrowly scoped storage errors while retaining the original exception as its cause and including the relevant run or event ID. A missing run should be distinguishable from a backend outage. Deletes and clears should report their transaction outcome and must not leave relationships partially removed.
+
+The existing `TraceNotFoundError` is appropriate for a domain-level request for a trace with no known history. Storage-specific errors should be added only when the persistent implementation needs them; this architecture does not modify the current exception hierarchy.
+
+## Backend comparison
+
+| Backend | Development complexity | Local usability | Concurrency | Persistence | Deployment and scale |
+| --- | --- | --- | --- | --- | --- |
+| SQLite | Low; fits the planned local SQLAlchemy boundary and needs no server. | Excellent; one local file and simple setup. | Good for local and moderate write workloads with transaction discipline; single-writer constraints require care. | Durable local persistence. | Excellent for SDK/CLI and single-node deployments; limited for many distributed writers. |
+| PostgreSQL | Higher; requires server configuration, operational setup, and deployment credentials. | Moderate to poor for a zero-setup SDK. | Strong transactional concurrency and multi-writer behavior. | Durable service-managed persistence. | Best for shared deployments, teams, and future high-volume querying. |
+| JSON/file-based | Very low initially, but consistency and indexing logic become application work. | Excellent for inspection and simple export. | Weak for concurrent writers without substantial locking and atomic-file design. | Durable but vulnerable to partial writes and large-file costs. | Poor for multi-user and query-heavy deployments; useful as an export format. |
+| In-memory | Minimal; already provided by `TraceRecorder`. | Excellent for tests and ephemeral runs. | Safe only within the recorder instance; no process-level durability. | None across process restarts. | Not suitable as persistent storage; useful as a test double and capture buffer. |
+
+## Recommended initial backend
+
+Use SQLite as the first persistent backend, behind the storage boundary and using the existing planned SQLAlchemy dependency when implementation begins. It provides durable local history, transactional integrity, relational constraints for run/trace/event relationships, and useful querying without requiring a server. It also matches AgentGuard's SDK and CLI orientation.
+
+SQLite is not a claim that it is the final deployment backend. The interface must keep PostgreSQL viable for shared or higher-concurrency deployments. Backend-specific SQL, connection setup, and migration details must stay in the storage implementation so adopting PostgreSQL later does not change adapters, the dispatcher, the recorder, or the core domain models.
+
+## Future extension strategy
+
+The initial storage implementation should start with one SQLite-backed adapter and focused tests for round trips, ordering, relationships, transactions, missing records, serialization, and failure translation. A PostgreSQL adapter can later implement the same conceptual interface with backend-appropriate connection pooling and transaction settings. JSON export/import may be added as a portability feature, not treated as the primary transactional store.
+
+Future extensions may add indexed queries by run status, agent name, event type, time range, source metadata, and regression-test identifiers; pagination; retention and archival; event deduplication; and read replicas. These additions must preserve the existing domain contracts and avoid making presentation consumers depend on backend-specific models. No extension should move framework knowledge or lifecycle logic into storage.
