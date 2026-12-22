@@ -135,6 +135,12 @@ Use SQLite as the first persistent backend, behind the storage boundary and usin
 
 SQLite is not a claim that it is the final deployment backend. The interface must keep PostgreSQL viable for shared or higher-concurrency deployments. Backend-specific SQL, connection setup, and migration details must stay in the storage implementation so adopting PostgreSQL later does not change adapters, the dispatcher, the recorder, or the core domain models.
 
+## Storage configuration
+
+The centralized `StorageConfig` model provides the SQLite location without coupling callers to a backend constructor. Configuration resolution uses an explicit `database_url` or path first, then `AGENTGUARD_DATABASE_URL`, and finally the default path `~/.agentguard/agentguard.sqlite`. Unsupported URL schemes and malformed SQLite URLs are rejected during configuration; there is no silent fallback after an invalid value.
+
+`StorageConfig.in_memory()` is the explicit in-memory option for tests and development. The `create_storage_backend` factory accepts a `StorageConfig` and returns an independently managed `SQLiteStorageBackend`; it does not own global engines, sessions, or `TracingService` state. Callers remain responsible for closing the returned backend or using its context manager. PostgreSQL and CLI configuration are outside this milestone.
+
 ## Future extension strategy
 
 The initial storage implementation should start with one SQLite-backed adapter and focused tests for round trips, ordering, relationships, transactions, missing records, serialization, and failure translation. A PostgreSQL adapter can later implement the same conceptual interface with backend-appropriate connection pooling and transaction settings. JSON export/import may be added as a portability feature, not treated as the primary transactional store.
