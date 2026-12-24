@@ -1,0 +1,186 @@
+"""LangGraph adapter using the public ``stream`` and ``astream`` methods."""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID
+
+from agentguard.core.enums import EventType, RunStatus
+from agentguard.core.lifecycle import start_run
+from agentguard.core.models import AgentRun, TraceEvent
+from agentguard.integrations.capabilities import AdapterCapability
+from agentguard.integrations.exceptions import (
+    AdapterError,
+    MissingOptionalDependencyError,
+)
+from agentguard.integrations.langgraph.normalizer import (
+    SUPPORTED_STREAM_MODES,
+    normalize_multi_mode_item,
+    normalize_stream_item,
+)
+from agentguard.tracing.service import TracingService
+
+
+class LangGraphAdapter:
+    """Observe a caller-provided compiled graph through public stream methods.
+
+    The graph is not imported or constructed by this class. ``consume`` invokes
+    the documented ``stream``/``astream`` method with caller-provided input.
+    """
+
+    framework_name = "langgraph"
+    framework_version = "supported public stream API"
+    supported_capabilities = frozenset(
+        {
+            AdapterCapability.RUN_LIFECYCLE,
+            AdapterCapability.STEP_EVENTS,
+            AdapterCapability.AGENT_MESSAGES,
+            AdapterCapability.STREAMING_EVENTS,
+        }
+    )
+
+    def __init__(self, tracing_service: TracingService) -> None:
+        self._service = tracing_service
+        self._config: dict[str, Any] = {}
+        self._closed = False
+
+    def start(self, *, config: Mapping[str, Any] | None = None) -> None:
+        self._config = dict(config or {})
+        self._closed = False
+        modes = self._config.get("stream_mode", "updates")
+        requested = {modes} if isinstance(modes, str) else set(modes)
+        unsupported = requested - SUPPORTED_STREAM_MODES
+        if unsupported:
+            raise AdapterError(f"unsupported LangGraph stream modes: {sorted(unsupported)}")
+
+    def observe(self, execution: Any, *, run_id: UUID | None = None) -> "LangGraphObservation":
+        if self._closed:
+            raise AdapterError("LangGraphAdapter is closed")
+        if run_id is None:
+            raise AdapterError("run_id is required; the adapter will not fabricate one")
+        return LangGraphObservation(self._service, execution, run_id, dict(self._config))
+
+    def normalize(self, source_event: Any, *, run_id: UUID) -> TraceEvent:
+        if not isinstance(source_event, tuple) or len(source_event) != 2:
+            raise AdapterError("source_event must be a (stream_mode, chunk) pair")
+        mode, chunk = source_event
+        if not isinstance(mode, str):
+            raise AdapterError("stream mode must be a string")
+        return normalize_stream_item(mode, chunk, run_id=run_id)
+
+    def close(self) -> None:
+        self._closed = True
+
+    @staticmethod
+    def check_optional_dependency() -> None:
+        """Raise a clear error when the optional LangGraph package is absent."""
+        try:
+            importlib.import_module("langgraph")
+        except ImportError as exc:
+            raise MissingOptionalDependencyError(
+                "LangGraph is required for native graph construction; install agentguard[langgraph]"
+            ) from exc
+
+
+class LangGraphObservation:
+    """Synchronous/asynchronous lifecycle handle for one graph run."""
+
+    def __init__(
+        self,
+        service: TracingService,
+        graph: Any,
+        run_id: UUID,
+        config: dict[str, Any],
+    ) -> None:
+        self._service = service
+        self._graph = graph
+        self._run_id = run_id
+        self._config = config
+        self._run: AgentRun | None = None
+        self._active = False
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def consume(self, input: Any, *, stream_mode: str | list[str] | None = None) -> Any:
+        """Consume ``graph.stream`` and return the graph's final stream item."""
+        self._begin()
+        mode = stream_mode or self._config.get("stream_mode", "updates")
+        try:
+            stream = self._graph.stream(input, stream_mode=mode)
+            last = None
+            for item in stream:
+                last = self._record_item(item, mode)
+            self._finish_success()
+            return last
+        except Exception:
+            self._finish_failure()
+            raise
+
+    async def aconsume(self, input: Any, *, stream_mode: str | list[str] | None = None) -> Any:
+        """Consume ``graph.astream`` without background tasks or threads."""
+        self._begin()
+        mode = stream_mode or self._config.get("stream_mode", "updates")
+        try:
+            stream = self._graph.astream(input, stream_mode=mode)
+            last = None
+            async for item in stream:
+                last = self._record_item(item, mode)
+            self._finish_success()
+            return last
+        except Exception:
+            self._finish_failure()
+            raise
+
+    def close(self) -> None:
+        self._active = False
+
+    def _begin(self) -> None:
+        if self._active:
+            raise AdapterError("observation is already active")
+        if self._run is not None:
+            raise AdapterError("an observation handle cannot be reused")
+        run = AgentRun(
+            id=self._run_id,
+            agent_name=str(self._config.get("agent_name", "langgraph")),
+            metadata={"framework": "langgraph"},
+        )
+        self._run = start_run(run)
+        self._service.start_run(self._run)
+        self._service.record_event(self._lifecycle_event(EventType.RUN_STARTED))
+        self._active = True
+
+    def _record_item(self, item: Any, mode: str | list[str]) -> TraceEvent:
+        if isinstance(mode, list):
+            event = normalize_multi_mode_item(item, run_id=self._run_id)
+        else:
+            event = normalize_stream_item(mode, item, run_id=self._run_id)
+        return self._service.record_event(event)
+
+    def _finish_success(self) -> None:
+        if self._run is not None and self._run.status == RunStatus.RUNNING:
+            self._service.complete_run(self._run)
+            self._service.record_event(self._lifecycle_event(EventType.RUN_COMPLETED))
+        self._active = False
+
+    def _finish_failure(self) -> None:
+        if self._run is not None and self._run.status == RunStatus.RUNNING:
+            self._service.fail_run(self._run)
+            self._service.record_event(self._lifecycle_event(EventType.RUN_FAILED))
+        self._active = False
+
+    def _lifecycle_event(self, event_type: EventType) -> TraceEvent:
+        return TraceEvent(
+            run_id=self._run_id,
+            sequence=0,
+            event_type=event_type,
+            timestamp=datetime.now(timezone.utc),
+            payload={"framework": "langgraph"},
+        )
+
+
+__all__ = ["LangGraphAdapter", "LangGraphObservation"]
