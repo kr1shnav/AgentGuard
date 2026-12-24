@@ -1,0 +1,90 @@
+# LangGraph Integration
+
+Status: implemented and tested with LangGraph `0.6.11`. This integration uses public graph streaming methods; it does not inspect private runtime state or construct graphs for the caller.
+
+## Installation
+
+Install the optional extra with:
+
+```shell
+uv sync --extra dev --extra langgraph
+```
+
+The project currently constrains the extra to `langgraph>=0.2,<1.0`. Core AgentGuard imports do not require LangGraph. `LangGraphAdapter.check_optional_dependency()` raises `MissingOptionalDependencyError` with the original import error if the optional package is unavailable.
+
+## Setup and synchronous use
+
+The caller constructs and compiles the graph, creates a `TracingService`, and supplies a stable AgentGuard `run_id`:
+
+```python
+from uuid import uuid4
+
+from agentguard.integrations.langgraph import LangGraphAdapter
+
+adapter = LangGraphAdapter(tracing_service)
+adapter.start(config={"agent_name": "my-graph", "stream_mode": "updates"})
+observation = adapter.observe(compiled_graph, run_id=uuid4())
+observation.consume({"messages": [{"role": "user", "content": "Hello"}]})
+```
+
+`consume()` invokes the documented `compiled_graph.stream(input, stream_mode=...)` method. `graph_config` may be supplied in adapter configuration when the graph invocation needs a documented LangGraph config:
+
+```python
+adapter.start(
+    config={
+        "stream_mode": "updates",
+        "graph_config": {"configurable": {"thread_id": "thread-1"}},
+    }
+)
+```
+
+## Asynchronous use
+
+`LangGraphObservation.aconsume()` invokes `compiled_graph.astream(...)` directly:
+
+```python
+adapter.start(config={"stream_mode": "updates"})
+observation = adapter.observe(compiled_graph, run_id=run_id)
+await observation.aconsume(input_state)
+```
+
+No background thread or queue is introduced. Events are forwarded as each stream item is consumed.
+
+## Supported stream modes
+
+The adapter supports the public modes below:
+
+| Mode | AgentGuard mapping | Notes |
+| --- | --- | --- |
+| `updates` | `step_completed` | Preserves the node-keyed state update. It does not infer a step start. |
+| `messages` | `agent_message` | Preserves the `(message_chunk, metadata)` pair; Pydantic message objects are serialized through `model_dump()`. |
+| `custom` | `custom` | Supported when the graph emits custom data; no custom event is fabricated. |
+| `debug` | `custom` | Retains debug data as diagnostic payload; no undocumented debug schema is assumed. |
+| `list[str]` multi-mode | mode-specific mapping | Consumes documented `(mode, chunk)` tuples. |
+
+`values` and `events` are not accepted by this adapter because this milestone has no verified, stable mapping for their payloads. A stream item is normalized and forwarded through `TracingService`; `TraceRecorder` assigns its final sequence.
+
+## Lifecycle and persistence
+
+`run_id` is mandatory. The adapter never fabricates an execution identifier. Before consuming the first item it persists a running `AgentRun` and records `run_started`. Normal exhaustion completes the run and records `run_completed`; a graph or normalization exception fails the run, records `run_failed`, and re-raises the original exception. One observation handle cannot be reused.
+
+Use the normal `TracingService` with `SQLiteStorageBackend` to persist the resulting run and events. The adapter does not write storage directly and does not alter recorder or service sequencing behavior.
+
+## Limitations
+
+- `updates` exposes node state updates, not a universal node-start/end lifecycle. The adapter records the observable completion-like update only.
+- `messages` exposes model message chunks and metadata when LangGraph emits them, but does not guarantee provider usage, request/response timing, or a separate LLM lifecycle for every model invocation.
+- Tool calls are retained inside state/message payloads when present; this adapter does not claim a reliable, separate tool lifecycle from the tested stream modes.
+- Nested graphs and parent-child relationships are preserved only when present in the emitted metadata/state. No private namespace or runtime structure is inspected.
+- Token chunks can produce multiple `agent_message` events. The adapter does not aggregate them.
+- `custom` requires the graph itself to emit custom data. The adapter does not synthesize custom events.
+- Tested behavior is pinned to LangGraph `0.6.11`; future versions must be re-run through the integration suite before widening the compatibility claim.
+
+Official references: [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview), [streaming](https://docs.langchain.com/langsmith/streaming), and [runtime](https://docs.langchain.com/oss/python/langchain/runtime).
+
+## Troubleshooting
+
+- `MissingOptionalDependencyError`: install `agentguard[langgraph]` or run `uv sync --extra langgraph`.
+- `AdapterError` for a stream mode: use `updates`, `messages`, `custom`, or `debug`; `values` and `events` are not currently normalized.
+- Missing events: confirm the graph emits the selected stream mode. A mode cannot expose activity the graph/runtime did not publish.
+- Persistence errors: inspect the underlying `TracingService`/storage exception. The adapter does not retry or renumber accepted events.

@@ -117,4 +117,7 @@ def _to_json_value(value: Any) -> Any:
         return {str(key): _to_json_value(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_to_json_value(item) for item in value]
+    model_dump = getattr(value, "model_dump", None)
+    if callable(model_dump):
+        return _to_json_value(model_dump())
     raise TypeError(type(value).__name__)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -111,7 +111,7 @@ class LangGraphObservation:
         self._begin()
         mode = stream_mode or self._config.get("stream_mode", "updates")
         try:
-            stream = self._graph.stream(input, stream_mode=mode)
+            stream = self._stream(input, mode)
             last = None
             for item in stream:
                 last = self._record_item(item, mode)
@@ -126,7 +126,7 @@ class LangGraphObservation:
         self._begin()
         mode = stream_mode or self._config.get("stream_mode", "updates")
         try:
-            stream = self._graph.astream(input, stream_mode=mode)
+            stream = self._astream(input, mode)
             last = None
             async for item in stream:
                 last = self._record_item(item, mode)
@@ -160,6 +160,18 @@ class LangGraphObservation:
         else:
             event = normalize_stream_item(mode, item, run_id=self._run_id)
         return self._service.record_event(event)
+
+    def _stream(self, input: Any, mode: str | list[str]) -> Iterator[Any]:
+        kwargs = {"stream_mode": mode}
+        if "graph_config" in self._config:
+            kwargs["config"] = self._config["graph_config"]
+        return self._graph.stream(input, **kwargs)
+
+    def _astream(self, input: Any, mode: str | list[str]) -> AsyncIterator[Any]:
+        kwargs = {"stream_mode": mode}
+        if "graph_config" in self._config:
+            kwargs["config"] = self._config["graph_config"]
+        return self._graph.astream(input, **kwargs)
 
     def _finish_success(self) -> None:
         if self._run is not None and self._run.status == RunStatus.RUNNING:

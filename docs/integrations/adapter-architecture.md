@@ -106,3 +106,14 @@ Use captured source fixtures for normalizer unit tests; contract tests for ident
 4. Formalize shared capabilities or richer domain models only after repeated needs across integrations.
 
 The abstraction stays small; framework-specific richness belongs in namespaced metadata until a core change is justified.
+
+## LangGraph implementation status
+
+The first adapter and its integration tests are now implemented in
+`agentguard.integrations.langgraph`. The tested public API is LangGraph `0.6.11`
+through the optional `langgraph>=0.2,<1.0` extra. The adapter supports direct
+`stream()`/`astream()` consumption for `updates`, `messages`, `custom`, `debug`,
+and documented multi-mode tuples. It requires a caller-provided AgentGuard run
+ID, leaves sequence assignment to `TraceRecorder`, and does not claim universal
+tool lifecycle, LLM lifecycle, nested-graph parent relationships, or
+`values`/`events` normalization.

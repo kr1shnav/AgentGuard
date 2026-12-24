@@ -111,14 +111,16 @@ def test_missing_run_id_and_unsupported_modes_are_rejected() -> None:
 
 
 def test_missing_optional_dependency_has_original_cause(monkeypatch) -> None:
-    real_import = __import__
+    import importlib
+
+    real_import = importlib.import_module
 
     def missing(name, *args, **kwargs):
         if name == "langgraph":
             raise ImportError("not installed")
         return real_import(name, *args, **kwargs)
 
-    monkeypatch.setattr("builtins.__import__", missing)
+    monkeypatch.setattr(importlib, "import_module", missing)
     with pytest.raises(MissingOptionalDependencyError) as error:
         LangGraphAdapter.check_optional_dependency()
     assert isinstance(error.value.__cause__, ImportError)
