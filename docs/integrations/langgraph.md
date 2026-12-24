@@ -68,6 +68,10 @@ The adapter supports the public modes below:
 
 `run_id` is mandatory. The adapter never fabricates an execution identifier. Before consuming the first item it persists a running `AgentRun` and records `run_started`. Normal exhaustion completes the run and records `run_completed`; a graph or normalization exception fails the run, records `run_failed`, and re-raises the original exception. One observation handle cannot be reused.
 
+Closing an observation is idempotent. A closed handle cannot be consumed. If a running handle is closed, the AgentRun is cancelled and no synthetic terminal trace event is emitted. Async cancellation propagates `asyncio.CancelledError`, cancels the AgentRun, marks the handle inactive, and closes the async stream when it exposes `aclose()`. Terminal processing is guarded so completion/failure is not emitted twice.
+
+Instrumentation failures from normalization, `TracingService`, or storage are not swallowed and can interrupt consumption. If failure cleanup itself fails, the original graph/instrumentation exception remains the propagated error. The adapter does not retry, isolate, or renumber tracing writes.
+
 Use the normal `TracingService` with `SQLiteStorageBackend` to persist the resulting run and events. The adapter does not write storage directly and does not alter recorder or service sequencing behavior.
 
 ## Limitations
@@ -78,7 +82,7 @@ Use the normal `TracingService` with `SQLiteStorageBackend` to persist the resul
 - Nested graphs and parent-child relationships are preserved only when present in the emitted metadata/state. No private namespace or runtime structure is inspected.
 - Token chunks can produce multiple `agent_message` events. The adapter does not aggregate them.
 - `custom` requires the graph itself to emit custom data. The adapter does not synthesize custom events.
-- Tested behavior is pinned to LangGraph `0.6.11`; future versions must be re-run through the integration suite before widening the compatibility claim.
+- Tested behavior is pinned to LangGraph `0.6.11`; future versions must be re-run through the integration suite before widening the compatibility claim. Cancellation and lifecycle cleanup are covered by deterministic adapter tests; real LangGraph tests cover sync/async completion, messages, failures, and SQLite persistence.
 
 Official references: [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview), [streaming](https://docs.langchain.com/langsmith/streaming), and [runtime](https://docs.langchain.com/oss/python/langchain/runtime).
 

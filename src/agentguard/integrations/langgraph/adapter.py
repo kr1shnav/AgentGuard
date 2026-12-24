@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 from collections.abc import AsyncIterator, Iterator, Mapping
 from datetime import datetime, timezone
@@ -101,6 +102,8 @@ class LangGraphObservation:
         self._config = config
         self._run: AgentRun | None = None
         self._active = False
+        self._closed = False
+        self._terminated = False
 
     @property
     def active(self) -> bool:
@@ -110,36 +113,65 @@ class LangGraphObservation:
         """Consume ``graph.stream`` and return the graph's final stream item."""
         self._begin()
         mode = stream_mode or self._config.get("stream_mode", "updates")
+        stream = None
         try:
             stream = self._stream(input, mode)
             last = None
             for item in stream:
+                if self._closed:
+                    break
                 last = self._record_item(item, mode)
             self._finish_success()
             return last
-        except Exception:
-            self._finish_failure()
+        except BaseException as error:
+            try:
+                self._finish_failure()
+            except BaseException as cleanup_error:
+                raise error from cleanup_error
             raise
+        finally:
+            self._close_stream(stream)
 
     async def aconsume(self, input: Any, *, stream_mode: str | list[str] | None = None) -> Any:
         """Consume ``graph.astream`` without background tasks or threads."""
         self._begin()
         mode = stream_mode or self._config.get("stream_mode", "updates")
+        stream = None
         try:
             stream = self._astream(input, mode)
             last = None
             async for item in stream:
+                if self._closed:
+                    break
                 last = self._record_item(item, mode)
             self._finish_success()
             return last
-        except Exception:
-            self._finish_failure()
+        except asyncio.CancelledError:
+            try:
+                self._finish_cancelled()
+            except BaseException as cleanup_error:
+                raise asyncio.CancelledError from cleanup_error
             raise
+        except BaseException as error:
+            try:
+                self._finish_failure()
+            except BaseException as cleanup_error:
+                raise error from cleanup_error
+            raise
+        finally:
+            await self._aclose_stream(stream)
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._active and self._run is not None and self._run.status == RunStatus.RUNNING:
+            self._service.cancel_run(self._run)
         self._active = False
 
     def _begin(self) -> None:
+        if self._closed:
+            raise AdapterError("observation is closed")
         if self._active:
             raise AdapterError("observation is already active")
         if self._run is not None:
@@ -174,16 +206,38 @@ class LangGraphObservation:
         return self._graph.astream(input, **kwargs)
 
     def _finish_success(self) -> None:
-        if self._run is not None and self._run.status == RunStatus.RUNNING:
+        if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
+            self._terminated = True
             self._service.complete_run(self._run)
             self._service.record_event(self._lifecycle_event(EventType.RUN_COMPLETED))
         self._active = False
 
     def _finish_failure(self) -> None:
-        if self._run is not None and self._run.status == RunStatus.RUNNING:
+        if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
+            self._terminated = True
             self._service.fail_run(self._run)
             self._service.record_event(self._lifecycle_event(EventType.RUN_FAILED))
         self._active = False
+
+    def _finish_cancelled(self) -> None:
+        if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
+            self._terminated = True
+            self._service.cancel_run(self._run)
+        self._active = False
+
+    @staticmethod
+    def _close_stream(stream: Any) -> None:
+        close = getattr(stream, "close", None)
+        if callable(close):
+            close()
+
+    @staticmethod
+    async def _aclose_stream(stream: Any) -> None:
+        aclose = getattr(stream, "aclose", None)
+        if callable(aclose):
+            result = aclose()
+            if hasattr(result, "__await__"):
+                await result
 
     def _lifecycle_event(self, event_type: EventType) -> TraceEvent:
         return TraceEvent(

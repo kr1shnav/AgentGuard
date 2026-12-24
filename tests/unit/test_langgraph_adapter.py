@@ -28,6 +28,9 @@ class FakeService:
     def fail_run(self, run) -> None:
         self.runs.append(run)
 
+    def cancel_run(self, run) -> None:
+        self.runs.append(run)
+
 
 class SyncGraph:
     def __init__(self, items, error=None) -> None:
@@ -124,3 +127,66 @@ def test_missing_optional_dependency_has_original_cause(monkeypatch) -> None:
     with pytest.raises(MissingOptionalDependencyError) as error:
         LangGraphAdapter.check_optional_dependency()
     assert isinstance(error.value.__cause__, ImportError)
+
+
+def test_repeated_close_and_consuming_after_close_are_safe() -> None:
+    service = FakeService()
+    adapter = LangGraphAdapter(service)
+    adapter.start()
+    observation = adapter.observe(SyncGraph([]), run_id=uuid4())
+
+    observation.close()
+    observation.close()
+    with pytest.raises(AdapterError, match="closed"):
+        observation.consume({"input": "value"})
+
+
+def test_normalization_failure_records_one_failure_and_preserves_cause() -> None:
+    service = FakeService()
+    adapter = LangGraphAdapter(service)
+    adapter.start(config={"stream_mode": "updates"})
+    observation = adapter.observe(SyncGraph([{"bad": object()}]), run_id=uuid4())
+
+    with pytest.raises(Exception) as error:
+        observation.consume({"input": "value"})
+
+    assert "serializable" in str(error.value)
+    assert [event.event_type for event in service.events].count(EventType.RUN_FAILED) == 1
+
+
+def test_persistence_failure_is_not_silently_swallowed() -> None:
+    class FailingService(FakeService):
+        def record_event(self, event):
+            if event.event_type == EventType.STEP_COMPLETED:
+                raise OSError("storage unavailable")
+            return super().record_event(event)
+
+    service = FailingService()
+    adapter = LangGraphAdapter(service)
+    adapter.start()
+    observation = adapter.observe(SyncGraph([{"node": {}}]), run_id=uuid4())
+
+    with pytest.raises(OSError, match="storage unavailable"):
+        observation.consume({"input": "value"})
+
+
+@pytest.mark.anyio
+async def test_async_cancellation_cancels_run_and_closes_generator() -> None:
+    import asyncio
+
+    class CancellableGraph:
+        async def astream(self, input, *, stream_mode):
+            yield {"node": {"value": 1}}
+            await asyncio.sleep(10)
+
+    service = FakeService()
+    adapter = LangGraphAdapter(service)
+    adapter.start()
+    observation = adapter.observe(CancellableGraph(), run_id=uuid4())
+    task = asyncio.create_task(observation.aconsume({"input": "value"}))
+    await asyncio.sleep(0)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not observation.active
