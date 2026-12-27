@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from agentguard.core.enums import EventType
+from agentguard.core.enums import EventType, RunStatus
 from agentguard.integrations.exceptions import (
     AdapterError,
     MissingOptionalDependencyError,
@@ -22,14 +22,20 @@ class FakeService:
         self.events.append(event)
         return event.model_copy(update={"sequence": len(self.events)})
 
-    def complete_run(self, run) -> None:
-        self.runs.append(run)
+    def complete_run(self, run):
+        updated = run.model_copy(update={"status": RunStatus.COMPLETED})
+        self.runs.append(updated)
+        return updated
 
-    def fail_run(self, run) -> None:
-        self.runs.append(run)
+    def fail_run(self, run):
+        updated = run.model_copy(update={"status": RunStatus.FAILED})
+        self.runs.append(updated)
+        return updated
 
-    def cancel_run(self, run) -> None:
-        self.runs.append(run)
+    def cancel_run(self, run):
+        updated = run.model_copy(update={"status": RunStatus.CANCELLED})
+        self.runs.append(updated)
+        return updated
 
 
 class SyncGraph:
@@ -139,6 +145,29 @@ def test_repeated_close_and_consuming_after_close_are_safe() -> None:
     observation.close()
     with pytest.raises(AdapterError, match="closed"):
         observation.consume({"input": "value"})
+
+
+def test_close_during_consumption_remains_cancelled_without_success_event() -> None:
+    service = FakeService()
+
+    class CloseDuringStream:
+        def stream(self, input, *, stream_mode):
+            yield {"node": {"first": True}}
+            observation.close()
+            yield {"node": {"second": True}}
+
+    adapter = LangGraphAdapter(service)
+    adapter.start()
+    observation = adapter.observe(CloseDuringStream(), run_id=uuid4())
+
+    observation.consume({"input": "value"})
+
+    assert service.runs[-1].status is RunStatus.CANCELLED
+    assert [event.event_type for event in service.events] == [
+        EventType.RUN_STARTED,
+        EventType.STEP_COMPLETED,
+    ]
+    assert not observation.active
 
 
 def test_normalization_failure_records_one_failure_and_preserves_cause() -> None:

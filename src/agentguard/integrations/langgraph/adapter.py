@@ -166,7 +166,8 @@ class LangGraphObservation:
             return
         self._closed = True
         if self._active and self._run is not None and self._run.status == RunStatus.RUNNING:
-            self._service.cancel_run(self._run)
+            self._run = self._service.cancel_run(self._run)
+            self._terminated = True
         self._active = False
 
     def _begin(self) -> None:
@@ -208,21 +209,21 @@ class LangGraphObservation:
     def _finish_success(self) -> None:
         if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
             self._terminated = True
-            self._service.complete_run(self._run)
+            self._run = self._service.complete_run(self._run)
             self._service.record_event(self._lifecycle_event(EventType.RUN_COMPLETED))
         self._active = False
 
     def _finish_failure(self) -> None:
         if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
             self._terminated = True
-            self._service.fail_run(self._run)
+            self._run = self._service.fail_run(self._run)
             self._service.record_event(self._lifecycle_event(EventType.RUN_FAILED))
         self._active = False
 
     def _finish_cancelled(self) -> None:
         if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
             self._terminated = True
-            self._service.cancel_run(self._run)
+            self._run = self._service.cancel_run(self._run)
         self._active = False
 
     @staticmethod
