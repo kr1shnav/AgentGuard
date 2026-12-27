@@ -51,6 +51,14 @@ def test_multi_mode_item_uses_same_normalization() -> None:
     assert event.payload["custom"] == {"progress": 50}
 
 
+@pytest.mark.parametrize("mode", ["values", "checkpoints", "tasks"])
+def test_public_diagnostic_modes_are_preserved_as_custom_events(mode: str) -> None:
+    event = normalize_stream_item(mode, {"value": 1}, run_id=RUN_ID)
+
+    assert event.event_type == EventType.CUSTOM
+    assert event.payload == {"stream_mode": mode, mode: {"value": 1}}
+
+
 def test_identifiers_are_not_fabricated_and_source_metadata_is_untouched() -> None:
     source = {"node": "child", "metadata": {"parent_ns": ["root", "child"]}}
     before = repr(source)
@@ -70,7 +78,7 @@ def test_missing_optional_fields_are_safe() -> None:
 
 def test_unknown_modes_and_malformed_shapes_raise_integration_errors() -> None:
     with pytest.raises(UnsupportedStreamModeError):
-        normalize_stream_item("values", {}, run_id=RUN_ID)
+        normalize_stream_item("events", {}, run_id=RUN_ID)
     with pytest.raises(LangGraphNormalizationError):
         normalize_stream_item("messages", {"content": "wrong shape"}, run_id=RUN_ID)
     with pytest.raises(LangGraphNormalizationError):

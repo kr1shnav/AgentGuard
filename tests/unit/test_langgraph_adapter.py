@@ -119,7 +119,7 @@ def test_missing_run_id_and_unsupported_modes_are_rejected() -> None:
     with pytest.raises(AdapterError, match="run_id"):
         adapter.observe(SyncGraph([]))
     with pytest.raises(AdapterError, match="unsupported"):
-        adapter.start(config={"stream_mode": "values"})
+        adapter.start(config={"stream_mode": "events"})
 
 
 def test_public_normalize_accepts_raw_single_mode_items() -> None:
@@ -148,6 +148,22 @@ def test_public_normalize_accepts_documented_multi_mode_items() -> None:
 
     assert event.run_id == run_id
     assert event.event_type == EventType.STEP_COMPLETED
+
+
+def test_tuple_multi_mode_configuration_is_forwarded_and_normalized() -> None:
+    class TupleModeGraph:
+        def stream(self, input, *, stream_mode):
+            assert stream_mode == ("updates", "messages")
+            yield ("updates", {"node": {"done": True}})
+
+    service = FakeService()
+    adapter = LangGraphAdapter(service)
+    adapter.start(config={"stream_mode": ("updates", "messages")})
+    observation = adapter.observe(TupleModeGraph(), run_id=uuid4())
+
+    observation.consume({"input": "value"})
+
+    assert service.events[1].event_type == EventType.STEP_COMPLETED
 
 
 def test_missing_optional_dependency_has_original_cause(monkeypatch) -> None:

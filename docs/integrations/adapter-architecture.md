@@ -113,8 +113,8 @@ The first adapter and its integration tests are now implemented in
 `agentguard.integrations.langgraph`. The tested public API is LangGraph `0.6.11`
 through the optional `langgraph>=0.2,<1.0` extra, with an explicit runtime check
 for that verified version. The adapter supports direct
-`stream()`/`astream()` consumption for `updates`, `messages`, `custom`, `debug`,
-and documented multi-mode tuples. It requires a caller-provided AgentGuard run
+`stream()`/`astream()` consumption for `values`, `updates`, `messages`, `custom`,
+`debug`, `checkpoints`, `tasks`, and documented multi-mode tuples. It requires a caller-provided AgentGuard run
 ID, leaves sequence assignment to `TraceRecorder`, and does not claim universal
 tool lifecycle, LLM lifecycle, nested-graph parent relationships, or
-`values`/`events` normalization.
+`events` normalization.

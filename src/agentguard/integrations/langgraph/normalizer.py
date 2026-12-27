@@ -17,7 +17,9 @@ from agentguard.integrations.langgraph.exceptions import (
     UnsupportedStreamModeError,
 )
 
-SUPPORTED_STREAM_MODES = frozenset({"updates", "messages", "custom", "debug"})
+SUPPORTED_STREAM_MODES = frozenset(
+    {"values", "updates", "messages", "custom", "debug", "checkpoints", "tasks"}
+)
 
 
 def normalize_stream_item(
@@ -59,7 +61,7 @@ def normalize_stream_item(
         return _event(run_id, EventType.AGENT_MESSAGE, event_timestamp, payload)
 
     event_type = EventType.CUSTOM
-    payload_key = "custom" if mode == "custom" else "debug"
+    payload_key = mode
     payload = _serializable_payload({"stream_mode": mode, payload_key: chunk})
     return _event(run_id, event_type, event_timestamp, payload)
 

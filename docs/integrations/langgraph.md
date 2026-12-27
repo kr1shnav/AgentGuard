@@ -59,10 +59,10 @@ The adapter supports the public modes below:
 | `updates` | `step_completed` | Preserves the node-keyed state update. It does not infer a step start. |
 | `messages` | `agent_message` | Preserves the `(message_chunk, metadata)` pair; Pydantic message objects are serialized through `model_dump()`. |
 | `custom` | `custom` | Supported when the graph emits custom data; no custom event is fabricated. |
-| `debug` | `custom` | Retains debug data as diagnostic payload; no undocumented debug schema is assumed. |
+| `debug`, `values`, `checkpoints`, `tasks` | `custom` | Retains mode-specific data as a diagnostic payload; no undocumented lifecycle schema is assumed. |
 | `list[str]` multi-mode | mode-specific mapping | Consumes documented `(mode, chunk)` tuples. |
 
-`values` and `events` are not accepted by this adapter because this milestone has no verified, stable mapping for their payloads. A stream item is normalized and forwarded through `TracingService`; `TraceRecorder` assigns its final sequence.
+Each supported mode is normalized and forwarded through `TracingService`; `TraceRecorder` assigns its final sequence. Diagnostic modes are preserved as `custom` events rather than interpreted as step, tool, or lifecycle transitions. The adapter does not claim an `events` mode because it is not part of the verified LangGraph 0.6.11 contract.
 
 ## Lifecycle and persistence
 
@@ -90,6 +90,6 @@ Official references: [LangGraph overview](https://docs.langchain.com/oss/python/
 
 - `MissingOptionalDependencyError`: install `agentguard[langgraph]` or run `uv sync --extra langgraph`, then call `LangGraphAdapter.check_optional_dependency()`.
 - `UnsupportedFrameworkVersionError`: use the verified LangGraph `0.6.11` release or rerun the compatibility suite before widening support.
-- `AdapterError` for a stream mode: use `updates`, `messages`, `custom`, or `debug`; `values` and `events` are not currently normalized.
+- `AdapterError` for a stream mode: use `values`, `updates`, `messages`, `custom`, `debug`, `checkpoints`, or `tasks`.
 - Missing events: confirm the graph emits the selected stream mode. A mode cannot expose activity the graph/runtime did not publish.
 - Persistence errors: inspect the underlying `TracingService`/storage exception. The adapter does not retry or renumber accepted events.
