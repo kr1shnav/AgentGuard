@@ -10,7 +10,7 @@ Install the optional extra with:
 uv sync --extra dev --extra langgraph
 ```
 
-The project currently constrains the extra to `langgraph>=0.2,<1.0`. Core AgentGuard imports do not require LangGraph. `LangGraphAdapter.check_optional_dependency()` raises `MissingOptionalDependencyError` with the original import error if the optional package is unavailable.
+The project currently declares the extra as `langgraph>=0.2,<1.0`, but the adapter's verified compatibility is limited to LangGraph `0.6.11`. Core AgentGuard imports do not require LangGraph. Call `LangGraphAdapter.check_optional_dependency()` when an application requires the native LangGraph package; it raises `MissingOptionalDependencyError` when the package is unavailable and `UnsupportedFrameworkVersionError` for an unverified version. Graph-like test doubles can be used without installing LangGraph.
 
 ## Setup and synchronous use
 
@@ -82,13 +82,14 @@ Use the normal `TracingService` with `SQLiteStorageBackend` to persist the resul
 - Nested graphs and parent-child relationships are preserved only when present in the emitted metadata/state. No private namespace or runtime structure is inspected.
 - Token chunks can produce multiple `agent_message` events. The adapter does not aggregate them.
 - `custom` requires the graph itself to emit custom data. The adapter does not synthesize custom events.
-- Tested behavior is pinned to LangGraph `0.6.11`; future versions must be re-run through the integration suite before widening the compatibility claim. Cancellation and lifecycle cleanup are covered by deterministic adapter tests; real LangGraph tests cover sync/async completion, messages, failures, and SQLite persistence.
+- Tested behavior is pinned to LangGraph `0.6.11`; future versions must pass the compatibility check and integration suite before widening the claim. Cancellation and lifecycle cleanup are covered by deterministic adapter tests; real LangGraph tests cover sync/async completion, messages, failures, and SQLite persistence.
 
 Official references: [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview), [streaming](https://docs.langchain.com/langsmith/streaming), and [runtime](https://docs.langchain.com/oss/python/langchain/runtime).
 
 ## Troubleshooting
 
-- `MissingOptionalDependencyError`: install `agentguard[langgraph]` or run `uv sync --extra langgraph`.
+- `MissingOptionalDependencyError`: install `agentguard[langgraph]` or run `uv sync --extra langgraph`, then call `LangGraphAdapter.check_optional_dependency()`.
+- `UnsupportedFrameworkVersionError`: use the verified LangGraph `0.6.11` release or rerun the compatibility suite before widening support.
 - `AdapterError` for a stream mode: use `updates`, `messages`, `custom`, or `debug`; `values` and `events` are not currently normalized.
 - Missing events: confirm the graph emits the selected stream mode. A mode cannot expose activity the graph/runtime did not publish.
 - Persistence errors: inspect the underlying `TracingService`/storage exception. The adapter does not retry or renumber accepted events.

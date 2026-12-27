@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import importlib.metadata
 from collections.abc import AsyncIterator, Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -16,6 +17,7 @@ from agentguard.integrations.capabilities import AdapterCapability
 from agentguard.integrations.exceptions import (
     AdapterError,
     MissingOptionalDependencyError,
+    UnsupportedFrameworkVersionError,
 )
 from agentguard.integrations.langgraph.normalizer import (
     SUPPORTED_STREAM_MODES,
@@ -33,7 +35,8 @@ class LangGraphAdapter:
     """
 
     framework_name = "langgraph"
-    framework_version = "supported public stream API"
+    framework_version = "0.6.11"
+    supported_langgraph_version = "0.6.11"
     supported_capabilities = frozenset(
         {
             AdapterCapability.RUN_LIFECYCLE,
@@ -84,13 +87,25 @@ class LangGraphAdapter:
 
     @staticmethod
     def check_optional_dependency() -> None:
-        """Raise a clear error when the optional LangGraph package is absent."""
+        """Validate the optional LangGraph package and tested compatibility."""
         try:
             importlib.import_module("langgraph")
         except ImportError as exc:
             raise MissingOptionalDependencyError(
-                "LangGraph is required for native graph construction; install agentguard[langgraph]"
+                "LangGraph is not installed; install agentguard[langgraph]"
             ) from exc
+        try:
+            installed_version = importlib.metadata.version("langgraph")
+        except importlib.metadata.PackageNotFoundError as exc:
+            raise MissingOptionalDependencyError(
+                "LangGraph metadata is unavailable; reinstall agentguard[langgraph]"
+            ) from exc
+        if installed_version != LangGraphAdapter.supported_langgraph_version:
+            raise UnsupportedFrameworkVersionError(
+                "unsupported LangGraph version "
+                f"{installed_version!r}; supported version is "
+                f"{LangGraphAdapter.supported_langgraph_version}"
+            )
 
 
 class LangGraphObservation:

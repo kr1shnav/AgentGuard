@@ -6,6 +6,7 @@ from agentguard.core.enums import EventType, RunStatus
 from agentguard.integrations.exceptions import (
     AdapterError,
     MissingOptionalDependencyError,
+    UnsupportedFrameworkVersionError,
 )
 from agentguard.integrations.langgraph import LangGraphAdapter
 
@@ -161,6 +162,23 @@ def test_missing_optional_dependency_has_original_cause(monkeypatch) -> None:
     with pytest.raises(MissingOptionalDependencyError) as error:
         LangGraphAdapter.check_optional_dependency()
     assert isinstance(error.value.__cause__, ImportError)
+
+
+def test_optional_dependency_rejects_untested_version(monkeypatch) -> None:
+    import importlib.metadata
+
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "0.6.10")
+
+    with pytest.raises(UnsupportedFrameworkVersionError, match="unsupported LangGraph version"):
+        LangGraphAdapter.check_optional_dependency()
+
+
+def test_optional_dependency_accepts_verified_version(monkeypatch) -> None:
+    import importlib.metadata
+
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "0.6.11")
+
+    LangGraphAdapter.check_optional_dependency()
 
 
 def test_repeated_close_and_consuming_after_close_are_safe() -> None:
