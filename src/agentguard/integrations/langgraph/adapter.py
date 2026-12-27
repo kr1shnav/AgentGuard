@@ -135,10 +135,11 @@ class LangGraphObservation:
 
     def consume(self, input: Any, *, stream_mode: str | list[str] | None = None) -> Any:
         """Consume ``graph.stream`` and return the graph's final stream item."""
-        self._begin()
         mode = stream_mode or self._config.get("stream_mode", "updates")
         stream = None
+        primary_error: BaseException | None = None
         try:
+            self._begin()
             stream = self._stream(input, mode)
             last = None
             for item in stream:
@@ -148,20 +149,27 @@ class LangGraphObservation:
             self._finish_success()
             return last
         except BaseException as error:
+            primary_error = error
             try:
                 self._finish_failure()
             except BaseException as cleanup_error:
                 raise error from cleanup_error
             raise
         finally:
-            self._close_stream(stream)
+            try:
+                self._close_stream(stream)
+            except BaseException as cleanup_error:
+                if primary_error is not None:
+                    raise primary_error from cleanup_error
+                raise
 
     async def aconsume(self, input: Any, *, stream_mode: str | list[str] | None = None) -> Any:
         """Consume ``graph.astream`` without background tasks or threads."""
-        self._begin()
         mode = stream_mode or self._config.get("stream_mode", "updates")
         stream = None
+        primary_error: BaseException | None = None
         try:
+            self._begin()
             stream = self._astream(input, mode)
             last = None
             async for item in stream:
@@ -170,20 +178,27 @@ class LangGraphObservation:
                 last = self._record_item(item, mode)
             self._finish_success()
             return last
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as error:
+            primary_error = error
             try:
                 self._finish_cancelled()
             except BaseException as cleanup_error:
-                raise asyncio.CancelledError from cleanup_error
+                raise error from cleanup_error
             raise
         except BaseException as error:
+            primary_error = error
             try:
                 self._finish_failure()
             except BaseException as cleanup_error:
                 raise error from cleanup_error
             raise
         finally:
-            await self._aclose_stream(stream)
+            try:
+                await self._aclose_stream(stream)
+            except BaseException as cleanup_error:
+                if primary_error is not None:
+                    raise primary_error from cleanup_error
+                raise
 
     def close(self) -> None:
         if self._closed:
@@ -229,22 +244,22 @@ class LangGraphObservation:
 
     def _finish_success(self) -> None:
         if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
-            self._terminated = True
             self._run = self._service.complete_run(self._run)
+            self._terminated = True
             self._service.record_event(self._lifecycle_event(EventType.RUN_COMPLETED))
         self._active = False
 
     def _finish_failure(self) -> None:
         if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
-            self._terminated = True
             self._run = self._service.fail_run(self._run)
+            self._terminated = True
             self._service.record_event(self._lifecycle_event(EventType.RUN_FAILED))
         self._active = False
 
     def _finish_cancelled(self) -> None:
         if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
-            self._terminated = True
             self._run = self._service.cancel_run(self._run)
+            self._terminated = True
         self._active = False
 
     @staticmethod

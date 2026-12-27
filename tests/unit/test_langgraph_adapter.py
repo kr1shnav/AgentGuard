@@ -245,6 +245,65 @@ def test_persistence_failure_is_not_silently_swallowed() -> None:
         observation.consume({"input": "value"})
 
 
+def test_startup_failure_enters_failure_cleanup() -> None:
+    class FailingStartService(FakeService):
+        def start_run(self, run):
+            raise OSError("run persistence unavailable")
+
+    service = FailingStartService()
+    adapter = LangGraphAdapter(service)
+    adapter.start()
+    observation = adapter.observe(SyncGraph([]), run_id=uuid4())
+
+    with pytest.raises(OSError, match="run persistence unavailable"):
+        observation.consume({"input": "value"})
+
+    assert not observation.active
+
+
+def test_terminal_lifecycle_failure_is_recovered_as_run_failure() -> None:
+    class FailingCompletionService(FakeService):
+        def complete_run(self, run):
+            raise OSError("completion persistence unavailable")
+
+    service = FailingCompletionService()
+    adapter = LangGraphAdapter(service)
+    adapter.start()
+    observation = adapter.observe(SyncGraph([]), run_id=uuid4())
+
+    with pytest.raises(OSError, match="completion persistence unavailable"):
+        observation.consume({"input": "value"})
+
+    assert service.runs[-1].status is RunStatus.FAILED
+    assert service.events[-1].event_type == EventType.RUN_FAILED
+
+
+def test_stream_cleanup_failure_does_not_replace_graph_failure() -> None:
+    class FailingStream:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise RuntimeError("graph failed")
+
+        def close(self):
+            raise OSError("stream close failed")
+
+    class Graph:
+        def stream(self, input, *, stream_mode):
+            return FailingStream()
+
+    service = FakeService()
+    adapter = LangGraphAdapter(service)
+    adapter.start()
+    observation = adapter.observe(Graph(), run_id=uuid4())
+
+    with pytest.raises(RuntimeError, match="graph failed") as error:
+        observation.consume({"input": "value"})
+
+    assert isinstance(error.value.__cause__, OSError)
+
+
 @pytest.mark.anyio
 async def test_async_cancellation_cancels_run_and_closes_generator() -> None:
     import asyncio
