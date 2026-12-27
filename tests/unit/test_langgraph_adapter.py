@@ -119,6 +119,34 @@ def test_missing_run_id_and_unsupported_modes_are_rejected() -> None:
         adapter.start(config={"stream_mode": "values"})
 
 
+def test_public_normalize_accepts_raw_single_mode_items() -> None:
+    adapter = LangGraphAdapter(FakeService())
+    adapter.start(config={"stream_mode": "messages"})
+    run_id = uuid4()
+
+    event = adapter.normalize(
+        ({"content": "hi"}, {"langgraph_node": "model"}),
+        run_id=run_id,
+    )
+
+    assert event.run_id == run_id
+    assert event.event_type == EventType.AGENT_MESSAGE
+
+
+def test_public_normalize_accepts_documented_multi_mode_items() -> None:
+    adapter = LangGraphAdapter(FakeService())
+    adapter.start(config={"stream_mode": ["updates", "messages"]})
+    run_id = uuid4()
+
+    event = adapter.normalize(
+        ("updates", {"node": {"done": True}}),
+        run_id=run_id,
+    )
+
+    assert event.run_id == run_id
+    assert event.event_type == EventType.STEP_COMPLETED
+
+
 def test_missing_optional_dependency_has_original_cause(monkeypatch) -> None:
     import importlib
 

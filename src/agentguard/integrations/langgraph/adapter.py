@@ -62,15 +62,22 @@ class LangGraphAdapter:
             raise AdapterError("LangGraphAdapter is closed")
         if run_id is None:
             raise AdapterError("run_id is required; the adapter will not fabricate one")
-        return LangGraphObservation(self._service, execution, run_id, dict(self._config))
+        return LangGraphObservation(self, self._service, execution, run_id, dict(self._config))
 
-    def normalize(self, source_event: Any, *, run_id: UUID) -> TraceEvent:
-        if not isinstance(source_event, tuple) or len(source_event) != 2:
-            raise AdapterError("source_event must be a (stream_mode, chunk) pair")
-        mode, chunk = source_event
+    def normalize(
+        self,
+        source_event: Any,
+        *,
+        run_id: UUID,
+        stream_mode: str | list[str] | tuple[str, ...] | None = None,
+    ) -> TraceEvent:
+        """Normalize a raw stream item using the selected stream mode."""
+        mode = stream_mode or self._config.get("stream_mode", "updates")
+        if isinstance(mode, (list, tuple)):
+            return normalize_multi_mode_item(source_event, run_id=run_id)
         if not isinstance(mode, str):
-            raise AdapterError("stream mode must be a string")
-        return normalize_stream_item(mode, chunk, run_id=run_id)
+            raise AdapterError("stream mode must be a string or sequence of strings")
+        return normalize_stream_item(mode, source_event, run_id=run_id)
 
     def close(self) -> None:
         self._closed = True
@@ -91,11 +98,13 @@ class LangGraphObservation:
 
     def __init__(
         self,
+        adapter: LangGraphAdapter,
         service: TracingService,
         graph: Any,
         run_id: UUID,
         config: dict[str, Any],
     ) -> None:
+        self._adapter = adapter
         self._service = service
         self._graph = graph
         self._run_id = run_id
@@ -188,10 +197,7 @@ class LangGraphObservation:
         self._active = True
 
     def _record_item(self, item: Any, mode: str | list[str]) -> TraceEvent:
-        if isinstance(mode, list):
-            event = normalize_multi_mode_item(item, run_id=self._run_id)
-        else:
-            event = normalize_stream_item(mode, item, run_id=self._run_id)
+        event = self._adapter.normalize(item, run_id=self._run_id, stream_mode=mode)
         return self._service.record_event(event)
 
     def _stream(self, input: Any, mode: str | list[str]) -> Iterator[Any]:
