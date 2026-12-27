@@ -8,6 +8,8 @@ Install the optional extra with:
 
 ```shell
 uv sync --extra dev --extra langgraph
+# Or, for an installed package:
+python -m pip install "agentguard[langgraph]"
 ```
 
 The project currently declares the extra as `langgraph>=0.2,<1.0`, but the adapter's verified compatibility is limited to LangGraph `0.6.11`. Core AgentGuard imports do not require LangGraph. Call `LangGraphAdapter.check_optional_dependency()` when an application requires the native LangGraph package; it raises `MissingOptionalDependencyError` when the package is unavailable and `UnsupportedFrameworkVersionError` for an unverified version. Graph-like test doubles can be used without installing LangGraph.
@@ -17,14 +19,35 @@ The project currently declares the extra as `langgraph>=0.2,<1.0`, but the adapt
 The caller constructs and compiles the graph, creates a `TracingService`, and supplies a stable AgentGuard `run_id`:
 
 ```python
+from pathlib import Path
+from typing import TypedDict
 from uuid import uuid4
 
+from langgraph.graph import END, START, StateGraph
+from agentguard.config import StorageConfig
 from agentguard.integrations.langgraph import LangGraphAdapter
+from agentguard.storage import create_storage_backend
+from agentguard.tracing import TraceRecorder, TracingService
+
+
+class State(TypedDict):
+    value: int
+
+
+builder = StateGraph(State)
+builder.add_node("increment", lambda state: {"value": state["value"] + 1})
+builder.add_edge(START, "increment")
+builder.add_edge("increment", END)
+compiled_graph = builder.compile()
+
+storage = create_storage_backend(StorageConfig(Path("agentguard.sqlite")))
+tracing_service = TracingService(storage, TraceRecorder())
 
 adapter = LangGraphAdapter(tracing_service)
 adapter.start(config={"agent_name": "my-graph", "stream_mode": "updates"})
 observation = adapter.observe(compiled_graph, run_id=uuid4())
-observation.consume({"messages": [{"role": "user", "content": "Hello"}]})
+observation.consume({"value": 1})
+storage.close()
 ```
 
 `consume()` invokes the documented `compiled_graph.stream(input, stream_mode=...)` method. `graph_config` may be supplied in adapter configuration when the graph invocation needs a documented LangGraph config:
@@ -43,9 +66,33 @@ adapter.start(
 `LangGraphObservation.aconsume()` invokes `compiled_graph.astream(...)` directly:
 
 ```python
+from pathlib import Path
+from typing import TypedDict
+from uuid import uuid4
+
+from langgraph.graph import END, START, StateGraph
+from agentguard.config import StorageConfig
+from agentguard.storage import create_storage_backend
+from agentguard.tracing import TraceRecorder, TracingService
+
+
+class State(TypedDict):
+    value: int
+
+
+builder = StateGraph(State)
+builder.add_node("increment", lambda state: {"value": state["value"] + 1})
+builder.add_edge(START, "increment")
+builder.add_edge("increment", END)
+compiled_graph = builder.compile()
+
+storage = create_storage_backend(StorageConfig(Path("agentguard-async.sqlite")))
+tracing_service = TracingService(storage, TraceRecorder())
+adapter = LangGraphAdapter(tracing_service)
 adapter.start(config={"stream_mode": "updates"})
-observation = adapter.observe(compiled_graph, run_id=run_id)
-await observation.aconsume(input_state)
+observation = adapter.observe(compiled_graph, run_id=uuid4())
+await observation.aconsume({"value": 1})
+storage.close()
 ```
 
 No background thread or queue is introduced. Events are forwarded as each stream item is consumed.

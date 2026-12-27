@@ -1,6 +1,6 @@
 # Framework Adapter Architecture
 
-Status: proposed design for Step 1.4.1. This is documentation only; no adapter, dependency, or core behavior is implemented by this milestone.
+Status: architecture and implementation reference. The framework-independent contracts and the initial LangGraph adapter are implemented; additional adapters remain planned.
 
 ## Goals and boundaries
 
@@ -23,7 +23,7 @@ Framework imports, callback registration, event-shape handling, and version chec
 
 `TraceEvent` is a frozen record with AgentGuard UUID `id`, `run_id`, optional `step_id`, recorder-filled `sequence`, string `event_type`, timezone-aware `timestamp`, and copied `payload`. The existing `EventType` vocabulary covers run, LLM, tool, step, agent-message, and custom events.
 
-`EventDispatcher` routes already-normalized events to handlers and supports sync/async dispatch. `TracingService.record_event()` calls `TraceRecorder.record()` first, then persists the exact returned event. `TraceRecorder` owns sequence assignment under its lock; adapters must never calculate, copy, or repair the final sequence. Storage does not renumber events. There is currently no adapter interface or framework dependency.
+`EventDispatcher` routes already-normalized events to handlers and supports sync/async dispatch. `TracingService.record_event()` calls `TraceRecorder.record()` first, then persists the exact returned event. `TraceRecorder` owns sequence assignment under its lock; adapters must never calculate, copy, or repair the final sequence. Storage does not renumber events. The base package has no required framework dependency; LangGraph remains optional.
 
 ## Adapter responsibilities
 
@@ -31,9 +31,9 @@ An adapter validates its optional dependency and compatibility range, attaches t
 
 Framework-specific logic stays at this edge. Adapters are observational and must not change agent results or control flow. Agent failures become domain failure events; instrumentation failures remain distinguishable.
 
-## Proposed common contract
+## Common contract
 
-This is a design sketch, not an implementation:
+The framework-independent contract is implemented in `agentguard.integrations.protocols`:
 
 ```python
 from collections.abc import Mapping
@@ -76,7 +76,7 @@ Each event receives a new AgentGuard event UUID. Source IDs remain under namespa
 
 ## LangGraph integration design
 
-LangGraph is the first planned adapter and remains optional. Current public documentation describes compiled graph `.stream()`/`.astream()` and modes including `values`, `updates`, `messages`, `custom`, and `debug`; `messages` carries model chunks with metadata and `updates` exposes state updates after steps. Sources: [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview), [streaming](https://docs.langchain.com/langsmith/streaming), and [runtime](https://docs.langchain.com/oss/python/langchain/runtime).
+LangGraph is the first implemented adapter and remains optional. Current public documentation describes compiled graph `.stream()`/`.astream()` and modes including `values`, `updates`, `messages`, `custom`, and `debug`; `messages` carries model chunks with metadata and `updates` exposes state updates after steps. Sources: [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview), [streaming](https://docs.langchain.com/langsmith/streaming), and [runtime](https://docs.langchain.com/oss/python/langchain/runtime).
 
 The preferred approach is a wrapper around the caller's public `graph.stream()`/`graph.astream()` invocation, requesting only the modes needed by declared capabilities. It emits run lifecycle events, maps `updates` to node/step activity when the documented shape is sufficient, maps `messages` to LLM/message events, and maps `custom` to custom events. `debug` is opt-in diagnostics, not a required schema. The adapter must verify concrete stream shapes at runtime and preserve raw source data when fields are unavailable.
 
@@ -100,10 +100,9 @@ Use captured source fixtures for normalizer unit tests; contract tests for ident
 
 ## Roadmap
 
-1. Implement LangGraph in an optional package using public stream/config mechanisms and a pinned compatibility matrix.
-2. Add shared contract and normalization test utilities without moving framework logic into core.
-3. Evaluate and add LangChain, OpenAI Agents SDK, CrewAI, and custom-agent integrations separately.
-4. Formalize shared capabilities or richer domain models only after repeated needs across integrations.
+1. Expand shared contract and normalization test utilities without moving framework logic into core.
+2. Evaluate and add LangChain, OpenAI Agents SDK, CrewAI, and custom-agent integrations separately.
+3. Formalize shared capabilities or richer domain models only after repeated needs across integrations.
 
 The abstraction stays small; framework-specific richness belongs in namespaced metadata until a core change is justified.
 

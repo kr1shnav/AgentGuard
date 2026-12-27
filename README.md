@@ -2,7 +2,7 @@
 
 AgentGuard is a Python testing and reliability framework for AI agents. It helps developers test agent behaviour, capture execution traces, monitor tool calls, detect loops, enforce execution limits, and identify regressions.
 
-## Planned features
+## Features
 
 - Agent execution tracing
 - Tool-call monitoring
@@ -10,14 +10,14 @@ AgentGuard is a Python testing and reliability framework for AI agents. It helps
 - Execution limits and repeated tool-call detection
 - CLI test execution
 - Regression comparisons
-- Optional LangGraph integration
+- Optional LangGraph integration (implemented for the verified `0.6.11` API)
 - A minimal dashboard for inspecting test runs
 
-AgentGuard is designed as a modular Python SDK and CLI, with a future React and TypeScript dashboard. The core framework remains independent of LangGraph; LangGraph support is an optional integration. SQLite is the planned local persistence layer.
+AgentGuard is designed as a modular Python SDK and CLI, with a future React and TypeScript dashboard. The core framework remains independent of LangGraph; LangGraph support is an optional integration. SQLite is the initial local persistence layer.
 
 ## Status
 
-This repository contains the project foundation only. The tracing and testing engines are not implemented yet.
+The tracing, storage, configuration, CLI inspection, and LangGraph integration foundations are implemented. Framework integrations beyond LangGraph, the testing/assertion engine, and the dashboard remain planned.
 
 ## Development
 
