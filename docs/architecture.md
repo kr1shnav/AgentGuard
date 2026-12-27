@@ -16,7 +16,7 @@ flowchart TD
     H --> I[CLI / Dashboard]
 ```
 
-The first planned adapter is for LangGraph. LangGraph remains an optional integration and is not a dependency of the core framework.
+The first implemented adapter is for LangGraph. LangGraph remains an optional integration and is not a dependency of the core framework.
 
 ## Component responsibilities
 
