@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from uuid import uuid4
 
 import pytest
@@ -302,6 +304,33 @@ def test_stream_cleanup_failure_does_not_replace_graph_failure() -> None:
         observation.consume({"input": "value"})
 
     assert isinstance(error.value.__cause__, OSError)
+
+
+def test_observation_rejects_concurrent_consumers() -> None:
+    entered = Event()
+    release = Event()
+
+    class BlockingGraph:
+        def stream(self, input, *, stream_mode):
+            entered.set()
+            release.wait(timeout=5)
+            yield {"node": {"done": True}}
+
+    service = FakeService()
+    adapter = LangGraphAdapter(service)
+    adapter.start()
+    observation = adapter.observe(BlockingGraph(), run_id=uuid4())
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(observation.consume, {"input": "value"})
+        assert entered.wait(timeout=5)
+        second = executor.submit(observation.consume, {"input": "value"})
+        with pytest.raises(AdapterError, match="already active"):
+            second.result()
+        release.set()
+        first.result()
+
+    assert [event.event_type for event in service.events].count(EventType.RUN_STARTED) == 1
 
 
 @pytest.mark.anyio

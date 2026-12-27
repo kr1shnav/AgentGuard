@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import importlib.metadata
+import threading
 from collections.abc import AsyncIterator, Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -128,10 +129,12 @@ class LangGraphObservation:
         self._active = False
         self._closed = False
         self._terminated = False
+        self._state_lock = threading.RLock()
 
     @property
     def active(self) -> bool:
-        return self._active
+        with self._state_lock:
+            return self._active
 
     def consume(self, input: Any, *, stream_mode: str | list[str] | None = None) -> Any:
         """Consume ``graph.stream`` and return the graph's final stream item."""
@@ -201,30 +204,34 @@ class LangGraphObservation:
                 raise
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if self._active and self._run is not None and self._run.status == RunStatus.RUNNING:
-            self._run = self._service.cancel_run(self._run)
-            self._terminated = True
-        self._active = False
+        with self._state_lock:
+            if self._closed:
+                return
+            self._closed = True
+            try:
+                if self._active and self._run is not None and self._run.status == RunStatus.RUNNING:
+                    self._run = self._service.cancel_run(self._run)
+                    self._terminated = True
+            finally:
+                self._active = False
 
     def _begin(self) -> None:
-        if self._closed:
-            raise AdapterError("observation is closed")
-        if self._active:
-            raise AdapterError("observation is already active")
-        if self._run is not None:
-            raise AdapterError("an observation handle cannot be reused")
-        run = AgentRun(
-            id=self._run_id,
-            agent_name=str(self._config.get("agent_name", "langgraph")),
-            metadata={"framework": "langgraph"},
-        )
-        self._run = start_run(run)
+        with self._state_lock:
+            if self._closed:
+                raise AdapterError("observation is closed")
+            if self._active:
+                raise AdapterError("observation is already active")
+            if self._run is not None:
+                raise AdapterError("an observation handle cannot be reused")
+            run = AgentRun(
+                id=self._run_id,
+                agent_name=str(self._config.get("agent_name", "langgraph")),
+                metadata={"framework": "langgraph"},
+            )
+            self._run = start_run(run)
+            self._active = True
         self._service.start_run(self._run)
         self._service.record_event(self._lifecycle_event(EventType.RUN_STARTED))
-        self._active = True
 
     def _record_item(self, item: Any, mode: str | list[str]) -> TraceEvent:
         event = self._adapter.normalize(item, run_id=self._run_id, stream_mode=mode)
@@ -243,24 +250,48 @@ class LangGraphObservation:
         return self._graph.astream(input, **kwargs)
 
     def _finish_success(self) -> None:
-        if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
-            self._run = self._service.complete_run(self._run)
-            self._terminated = True
-            self._service.record_event(self._lifecycle_event(EventType.RUN_COMPLETED))
-        self._active = False
+        with self._state_lock:
+            if self._closed:
+                self._active = False
+                return
+            if (
+                not self._terminated
+                and self._run is not None
+                and self._run.status == RunStatus.RUNNING
+            ):
+                self._run = self._service.complete_run(self._run)
+                self._terminated = True
+                self._service.record_event(self._lifecycle_event(EventType.RUN_COMPLETED))
+            self._active = False
 
     def _finish_failure(self) -> None:
-        if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
-            self._run = self._service.fail_run(self._run)
-            self._terminated = True
-            self._service.record_event(self._lifecycle_event(EventType.RUN_FAILED))
-        self._active = False
+        with self._state_lock:
+            if self._closed:
+                self._active = False
+                return
+            if (
+                not self._terminated
+                and self._run is not None
+                and self._run.status == RunStatus.RUNNING
+            ):
+                self._run = self._service.fail_run(self._run)
+                self._terminated = True
+                self._service.record_event(self._lifecycle_event(EventType.RUN_FAILED))
+            self._active = False
 
     def _finish_cancelled(self) -> None:
-        if not self._terminated and self._run is not None and self._run.status == RunStatus.RUNNING:
-            self._run = self._service.cancel_run(self._run)
-            self._terminated = True
-        self._active = False
+        with self._state_lock:
+            if self._closed:
+                self._active = False
+                return
+            if (
+                not self._terminated
+                and self._run is not None
+                and self._run.status == RunStatus.RUNNING
+            ):
+                self._run = self._service.cancel_run(self._run)
+                self._terminated = True
+            self._active = False
 
     @staticmethod
     def _close_stream(stream: Any) -> None:
