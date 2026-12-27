@@ -353,19 +353,35 @@ def test_observation_rejects_concurrent_consumers() -> None:
 async def test_async_cancellation_cancels_run_and_closes_generator() -> None:
     import asyncio
 
-    class CancellableGraph:
-        async def astream(self, input, *, stream_mode):
-            yield {"node": {"value": 1}}
+    started = asyncio.Event()
+    closed = 0
+
+    class CancellableStream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            started.set()
             await asyncio.sleep(10)
+            raise StopAsyncIteration
+
+        async def aclose(self):
+            nonlocal closed
+            closed += 1
+
+    class CancellableGraph:
+        def astream(self, input, *, stream_mode):
+            return CancellableStream()
 
     service = FakeService()
     adapter = LangGraphAdapter(service)
     adapter.start()
     observation = adapter.observe(CancellableGraph(), run_id=uuid4())
     task = asyncio.create_task(observation.aconsume({"input": "value"}))
-    await asyncio.sleep(0)
+    await started.wait()
     task.cancel()
 
     with pytest.raises(asyncio.CancelledError):
         await task
     assert not observation.active
+    assert closed == 1
