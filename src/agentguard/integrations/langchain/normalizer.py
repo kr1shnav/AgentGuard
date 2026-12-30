@@ -116,7 +116,7 @@ def normalize_callback_event(
     _add_context(payload, event, malformed)
 
     if kind.is_error:
-        payload["error"] = _error(event.data, capture_io, malformed)
+        payload["error"] = describe_error(event.data, capture_io, malformed)
     elif kind is CallbackKind.LLM_END:
         output = _llm_output(payload, event.data, malformed)
         if capture_io:
@@ -272,7 +272,7 @@ def _usage(source: Any) -> dict[str, Any]:
     return usage
 
 
-def _error(error: Any, capture_io: bool, malformed: list[str]) -> dict[str, Any]:
+def describe_error(error: Any, capture_io: bool, malformed: list[str]) -> dict[str, Any]:
     result: dict[str, Any] = {"type": type_name(error)}
     if not _is(error, BaseException):
         malformed.append("error")
@@ -293,7 +293,7 @@ def _retry(state: Any, capture_io: bool) -> dict[str, Any]:
     except Exception:
         error = None
     if _is(error, BaseException):
-        result["error"] = _error(error, capture_io, [])
+        result["error"] = describe_error(error, capture_io, [])
     return result
 
 
