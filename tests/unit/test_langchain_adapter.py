@@ -356,3 +356,9 @@ def test_normalize_uses_adapter_configuration(service) -> None:
     )
     assert event.step_id == derive_step_id(run_id, source_id)
     assert "input" not in event.payload
+
+
+def test_observation_error_names_the_framework() -> None:
+    error = LangChainObservationError([OSError("secret"), OSError()], "result")
+    assert str(error) == "2 LangChain observation failure(s): OSError"
+    assert error.result == "result"

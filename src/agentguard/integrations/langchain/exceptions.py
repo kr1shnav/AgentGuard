@@ -9,3 +9,5 @@ class LangChainNormalizationError(AdapterError):
 
 class LangChainObservationError(ObservationError):
     """Raised when a LangChain execution succeeded but was not observed completely."""
+
+    _framework_label = "LangChain"

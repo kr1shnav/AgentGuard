@@ -9,3 +9,5 @@ class OpenAIAgentsNormalizationError(AdapterError):
 
 class OpenAIAgentsObservationError(ObservationError):
     """Raised when an SDK execution succeeded but was not observed completely."""
+
+    _framework_label = "OpenAI Agents"

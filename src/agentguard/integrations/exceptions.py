@@ -27,9 +27,12 @@ class ObservationError(AdapterError):
     may be ``None`` for streams, whose items were already delivered.
     """
 
+    _framework_label: str | None = None
+
     def __init__(self, failures: Sequence[Exception], result: Any = None) -> None:
         kinds = ", ".join(sorted({type(failure).__name__ for failure in failures}))
-        super().__init__(f"{len(failures)} observation failure(s): {kinds}")
+        label = f"{self._framework_label} " if self._framework_label else ""
+        super().__init__(f"{len(failures)} {label}observation failure(s): {kinds}")
         self.failures = tuple(failures)
         self.result = result
 
