@@ -243,7 +243,18 @@ def _exported(
 
 
 def _data(value: Any) -> Any:
-    return value.model_dump(mode="json") if isinstance(value, BaseModel) else value
+    if not isinstance(value, BaseModel):
+        return value
+    try:
+        return value.model_dump(mode="json")
+    except ValueError:
+        # Pydantic limits the nesting of the free-form fields, unlike storage.
+        free = {
+            name: getattr(value, name)
+            for name in ("payload", "metadata", "attributes")
+            if name in type(value).model_fields
+        }
+        return {**value.model_dump(mode="json", exclude=set(free)), **free}
 
 
 def _dumps(value: Any) -> str:

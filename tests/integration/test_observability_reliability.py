@@ -339,6 +339,47 @@ def test_an_event_cannot_be_stored_twice(path) -> None:
         assert storage.get_events(run_id) == events
 
 
+def test_duration_is_known_if_the_end_was_recorded_before_the_start() -> None:
+    run = AgentRun(agent_name="a")
+    step = uuid4()
+    events = [
+        new_event(run.id, "run_started", sequence=1),
+        new_event(run.id, "tool_completed", step, at=3, sequence=2),
+        new_event(run.id, "tool_started", step, at=1, sequence=3),
+    ]
+    trace = build_trace(run, events)
+    (span,) = trace.spans
+    assert trace.issues == ()
+    assert (span.started_at, span.ended_at) == (events[2].timestamp, events[1].timestamp)
+    assert span.duration.seconds == 2
+
+
+def test_numbers_beyond_the_range_of_floats_are_unknown() -> None:
+    timing = {"duration_seconds": 10**400, "time_to_first_token_seconds": 10**400}
+    run = AgentRun(agent_name="a", metadata={"timing": timing})
+    trace = build_trace(run, [new_event(run.id, "llm_completed", uuid4(), timing=timing)])
+    assert trace.run_duration is None
+    assert trace.spans[0].duration is None
+    assert trace.spans[0].time_to_first_token_seconds is None
+
+
+@pytest.mark.parametrize("format", ExportFormat)
+def test_deeply_nested_content_can_be_exported(format) -> None:
+    class Graph:
+        def stream(self, value, **_):
+            yield {"node": value}
+
+    nested: dict = {}
+    for _ in range(150):
+        nested = {"n": nested}
+    run_id = uuid4()
+    with SQLiteStorageBackend() as storage:
+        service = TracingService(storage, TraceRecorder())
+        LangGraphAdapter(service).observe(Graph(), run_id=run_id).consume(nested)
+        exported = read_trace(io.StringIO(export(storage, run_id, format)))
+        assert exported.events == storage.get_events(run_id)
+
+
 # Runs which start or end badly
 
 

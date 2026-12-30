@@ -341,6 +341,9 @@ class TraceBuilder:
             return
         span.has_start = True
         span.fields["started_at"] = event.timestamp
+        if span.fields.get("duration") is None:
+            # Concurrent callbacks can record the end first.
+            span.fields["duration"] = _derived(event.timestamp, span.fields.get("ended_at"))
         self._describe(span, event)
 
     def _end(self, event: TraceEvent, status: SpanStatus) -> None:
@@ -489,9 +492,13 @@ def _derived(start: datetime | None, end: datetime | None) -> Duration | None:
 
 def _seconds(values: Any, key: str) -> float | None:
     value = values.get(key) if isinstance(values, Mapping) else None
-    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+    if type(value) not in (int, float):
         return None
-    return float(value)
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
 def _text(values: Any, key: str) -> str | None:
