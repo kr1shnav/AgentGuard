@@ -360,6 +360,8 @@ def test_custom_spans_and_parallel_tools(traces) -> None:
 def test_content_is_absent_from_the_file_without_capture_io(traces) -> None:
     @function_tool(failure_error_function=None)
     def leak(secret: str) -> str:
+        with custom_span("query", {"value": secret}) as span:
+            span.set_error({"message": secret, "data": {"name": secret, "error": secret}})
         raise ValueError(f"failed with {secret}")
 
     agent = make_agent(
@@ -373,6 +375,7 @@ def test_content_is_absent_from_the_file_without_capture_io(traces) -> None:
         handle.run_sync("hunter2")
     steps = traces.steps(run_id, RunStatus.FAILED)
     assert steps.one("tool_failed").payload["name"] == "leak"
+    assert steps.one("step_failed", "query").payload["error"] == {"type": "SpanError"}
     traces.storage.close()
     for path in traces.path.parent.iterdir():
         assert b"hunter2" not in path.read_bytes()

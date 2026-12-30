@@ -229,9 +229,9 @@ class RunCapture:
 
     def _span_ended(self, span: Span[Any]) -> None:
         span_id = span.span_id
-        error = _span_error(span.error)
-        timestamp = _timestamp(span.ended_at)
         data = span.span_data
+        error = _span_error(span.error, data.type)
+        timestamp = _timestamp(span.ended_at)
         content = _span_content(data.type, data)
         events: list[AgentsEvent] = []
         with self._lock:
@@ -666,7 +666,7 @@ def _usage(usage: Any) -> dict[str, Any] | None:
     return counts if any(counts[name] for name in names[1:]) else None
 
 
-def _span_error(error: Any) -> StepError | None:
+def _span_error(error: Any, signal: str) -> StepError | None:
     """Describe a ``SpanError``: a message with optional data, not an exception."""
     if error is None:
         return None
@@ -675,7 +675,8 @@ def _span_error(error: Any) -> StepError | None:
     data = error.get("data")
     data = data if isinstance(data, dict) else {}
     parts = [error.get("message"), data.get("error") or data.get("message")]
-    name = data.get("name")
+    # The application may set errors with arbitrary data on its own spans.
+    name = data.get("name") if signal in ("generation", "response") else None
     return StepError(
         name if isinstance(name, str) else "SpanError",
         ": ".join(part for part in parts if isinstance(part, str)) or None,
