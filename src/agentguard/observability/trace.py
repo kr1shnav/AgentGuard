@@ -448,6 +448,7 @@ def _resolve_parents(
         if parent_id is not None and parent_id not in declared:
             parents[span_id] = None
             problems[span_id] = IssueCode.MISSING_PARENT
+    order = {span_id: position for position, span_id in enumerate(declared)}
     checked: set[UUID] = set()
     for span_id in declared:
         path: list[UUID] = []
@@ -455,8 +456,7 @@ def _resolve_parents(
         current: UUID | None = span_id
         while current is not None and current not in checked:
             if current in on_path:
-                cycle = set(path[path.index(current) :])
-                first = next(item for item in declared if item in cycle)
+                first = min(path[path.index(current) :], key=order.__getitem__)
                 parents[first] = None
                 problems[first] = IssueCode.PARENT_CYCLE
                 break

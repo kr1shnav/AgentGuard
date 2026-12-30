@@ -1,5 +1,6 @@
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -380,3 +381,17 @@ assert not loaded & {"langchain_core", "langgraph", "agents", "openai"}, loaded
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_many_parent_cycles_are_resolved_in_linear_time() -> None:
+    recording = Recording()
+    for _ in range(10_000):
+        first, second = uuid4(), uuid4()
+        recording.add("tool_started", first, parent_step_id=str(second))
+        recording.add("tool_started", second, parent_step_id=str(first))
+    started = time.perf_counter()
+    trace = recording.trace()
+    # Searching all spans for each cycle took well over 10 s.
+    assert time.perf_counter() - started < 6
+    assert codes(trace).count(IssueCode.PARENT_CYCLE) == 10_000
+    assert [span.id for span in trace.children()] == [span.id for span in trace.spans[::2]]
