@@ -17,7 +17,11 @@ from agentguard.tracing import TraceRecorder, TracingService
 
 pytest.importorskip("langchain_core")
 
-from langchain_core.callbacks import adispatch_custom_event, dispatch_custom_event
+from langchain_core.callbacks import (
+    BaseCallbackHandler,
+    adispatch_custom_event,
+    dispatch_custom_event,
+)
 from langchain_core.documents import Document
 from langchain_core.language_models.fake_chat_models import (
     FakeListChatModel,
@@ -481,3 +485,47 @@ def test_traces_survive_reopening_and_new_runs_can_be_added(tmp_path) -> None:
         assert second.service.get_events(run_id) == expected_events
     finally:
         second.storage.close()
+
+
+class ChainNames(BaseCallbackHandler):
+    def __init__(self):
+        self.names = []
+
+    def on_chain_start(self, *args, **kwargs):
+        self.names.append(kwargs["name"])
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_enclosing_callbacks_are_still_inherited(traces, asynchronous) -> None:
+    handle, run_id = traces.observe(RunnableLambda(lambda value: value + 1, name="inner"))
+    outer = ChainNames()
+
+    if asynchronous:
+
+        async def call(value):
+            return await handle.ainvoke(value)
+
+        runnable = RunnableLambda(call, name="outer")
+        assert asyncio.run(runnable.ainvoke(1, {"callbacks": [outer]})) == 2
+    else:
+        runnable = RunnableLambda(lambda value: handle.invoke(value), name="outer")
+        assert runnable.invoke(1, {"callbacks": [outer]}) == 2
+
+    assert outer.names == ["outer", "inner"]
+    started = traces.events(run_id)[0].payload
+    assert started["parent_step_id"] is None
+    assert started["source"]["parent_execution_id"] is not None
+
+
+def test_model_observed_in_a_node_still_streams_tokens(traces) -> None:
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    handle, _ = traces.observe(FakeListChatModel(responses=["abc"]))
+    builder = StateGraph(MessagesState)
+    builder.add_node("model", lambda state: {"messages": [handle.invoke(state["messages"])]})
+    builder.add_edge(START, "model")
+    builder.add_edge("model", END)
+
+    chunks = builder.compile().stream({"messages": [("user", "hi")]}, stream_mode="messages")
+
+    assert [chunk.content for chunk, _ in chunks if chunk.content] == ["a", "b", "c"]

@@ -4,7 +4,7 @@ Status: design reference for `agentguard.integrations.langchain`. It applies the
 
 ## Approach
 
-`LangChainAdapter` implements the common `Adapter` protocol. `observe(runnable, run_id=...)` returns a single-use `LangChainObservation` that executes the caller's runnable through its public `invoke()`, `ainvoke()`, `stream()`, or `astream()` method. For that one call the observation adds its own callback handler to the public `config["callbacks"]` value.
+`LangChainAdapter` implements the common `Adapter` protocol. `observe(runnable, run_id=...)` returns a single-use `LangChainObservation` that executes the caller's runnable through its public `invoke()`, `ainvoke()`, `stream()`, or `astream()` method. For that one call the observation adds its own callback handler to the public `config["callbacks"]` value. Without explicit callbacks, those inherited from an enclosing runnable are passed on, because LangChain would otherwise drop them.
 
 ```mermaid
 flowchart LR
@@ -53,7 +53,7 @@ LangChain gives each callback a `run_id` and `parent_run_id`. These identify Lan
 
 - `TraceEvent.run_id` is always the caller's AgentGuard run ID.
 - `TraceEvent.step_id` is `uuid5(agentguard_run_id, str(langchain_run_id))`. It is stable for the start and end of an operation, needs no shared state, and cannot collide between AgentGuard runs.
-- `payload["parent_step_id"]` uses the same derivation for the parent, or is `None`.
+- `payload["parent_step_id"]` uses the same derivation for the parent. It is `None` when there is no parent or when the parent is not a step of this run, as when an observation is made inside another runnable.
 - The original IDs are retained in `payload["source"]`.
 
 ## Event mapping

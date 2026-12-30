@@ -80,13 +80,19 @@ def derive_step_id(run_id: UUID, source_run_id: UUID) -> UUID:
 
 
 def normalize_callback_event(
-    event: LangChainCallbackEvent, *, run_id: UUID, capture_io: bool = True
+    event: LangChainCallbackEvent,
+    *,
+    run_id: UUID,
+    capture_io: bool = True,
+    parent_observed: bool = True,
 ) -> TraceEvent:
     """Normalize one callback record into a ``TraceEvent`` of run ``run_id``.
 
     Invalid identity raises ``LangChainNormalizationError``. Other fields of an
     unexpected type are named in ``payload["malformed"]``. When ``capture_io``
     is false, inputs, outputs, custom data, and error messages are omitted.
+    When ``parent_observed`` is false, the parent belongs to no step of this
+    run and is retained only as ``source.parent_execution_id``.
     """
     _validate_identity(event, run_id)
     malformed: list[str] = []
@@ -106,7 +112,11 @@ def normalize_callback_event(
             "event_id": None,
         },
         "name": _string(event.name, "name", malformed),
-        "parent_step_id": None if parent_id is None else str(derive_step_id(run_id, parent_id)),
+        "parent_step_id": (
+            str(derive_step_id(run_id, parent_id))
+            if parent_id is not None and parent_observed
+            else None
+        ),
     }
     event_type = EventType.CUSTOM
     operation = _OPERATIONS.get(kind)

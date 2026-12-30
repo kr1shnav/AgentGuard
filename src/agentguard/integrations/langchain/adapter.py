@@ -147,6 +147,8 @@ class LangChainObservation:
         self._active = False
         self._closed = False
         self._open_steps: dict[UUID, _OpenStep] = {}
+        # Includes ended steps, because a child may outlive its parent.
+        self._seen_steps: set[UUID] = set()
         self._failures: list[Exception] = []
         self._anomaly_count = 0
         self._late_event_count = 0
@@ -285,12 +287,17 @@ class LangChainObservation:
 
     def _call_config(self, config: Mapping[str, Any] | None) -> dict[str, Any]:
         from langchain_core.callbacks import BaseCallbackManager
+        from langchain_core.runnables.config import ensure_config
 
         from agentguard.integrations.langchain.handler import AgentGuardCallbackHandler
 
         handler = AgentGuardCallbackHandler(self._on_event, self._on_failure)
         merged = {**(self._settings.runnable_config or {}), **(config or {})}
         callbacks = merged.get("callbacks")
+        if callbacks is None:
+            # Passing any callbacks replaces those LangChain would inherit from an
+            # enclosing runnable, so they have to be passed on explicitly.
+            callbacks = ensure_config().get("callbacks")
         if callbacks is None:
             merged["callbacks"] = [handler]
         elif isinstance(callbacks, (list, tuple)):
@@ -307,10 +314,14 @@ class LangChainObservation:
     def _on_event(self, event: LangChainCallbackEvent) -> None:
         with self._lock:
             tracked = self._prepare(event) if self._active else None
+            parent_observed = tracked is not None and tracked.parent_run_id in self._seen_steps
         # Conversion runs user code, which must not wait on our lock: it could
         # hold a lock needed by another thread that is inside a callback.
         normalized = tracked and normalize_callback_event(
-            tracked, run_id=self._run_id, capture_io=self._settings.capture_io
+            tracked,
+            run_id=self._run_id,
+            capture_io=self._settings.capture_io,
+            parent_observed=parent_observed,
         )
         with self._lock:
             if not self._active:
@@ -338,6 +349,7 @@ class LangChainObservation:
             self._open_steps[event.run_id] = _OpenStep(
                 event.name, event.component, event.parent_run_id
             )
+            self._seen_steps.add(event.run_id)
             return event
         if step is None:
             return None if event.kind.is_terminal else event
@@ -397,6 +409,7 @@ class LangChainObservation:
             self._on_failure(failure)
         finally:
             self._open_steps.clear()
+            self._seen_steps.clear()
 
     def _summary(self) -> dict[str, Any]:
         return {
