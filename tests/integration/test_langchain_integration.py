@@ -558,3 +558,19 @@ def test_api_key_configured_for_a_graph_is_not_stored(traces) -> None:
     stored = "".join(event.model_dump_json() for event in traces.events(run_id))
     assert "s3cret" not in stored
     assert "t1" in stored
+
+
+def test_answer_from_the_cache_is_marked(traces) -> None:
+    from langchain_core.caches import InMemoryCache
+
+    usage = {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5}
+    answers = iter([AIMessage("hi", usage_metadata=usage)])
+    model = GenericFakeChatModel(messages=answers, cache=InMemoryCache())
+    marks = []
+    for _ in range(2):
+        handle, run_id = traces.observe(model)
+        assert handle.invoke("x").content == "hi"
+        end = traces.events(run_id)[-1].payload
+        assert end["usage"] == usage
+        marks.append(end.get("cached", False))
+    assert marks == [False, True]

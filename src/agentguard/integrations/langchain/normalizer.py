@@ -128,6 +128,8 @@ def normalize_callback_event(
 
     if kind.is_error:
         payload["error"] = _error(event.data, capture_io, malformed)
+        if _is_control_flow(event.data):
+            payload["control_flow"] = True
     elif kind is CallbackKind.LLM_END:
         output = _llm_output(payload, event.data, malformed)
         if capture_io:
@@ -270,6 +272,10 @@ def _llm_output(payload: dict[str, Any], result: Any, malformed: list[str]) -> A
         if usage:
             payload["usage"] = usage
             break
+    # LangChain repeats the original usage for a cached answer, at no cost.
+    costs = [_get(source, "total_cost") for source in sources[:-1]]
+    if costs and all(_is(cost, (int, float)) and cost == 0 for cost in costs):
+        payload["cached"] = True
     return {"generations": content}
 
 
@@ -292,6 +298,14 @@ def _error(error: Any, capture_io: bool, malformed: list[str]) -> dict[str, Any]
     if not _is(error, BaseException):
         malformed.append("error")
     return describe_error(error, capture_io)
+
+
+def _is_control_flow(error: Any) -> bool:
+    """Return whether LangGraph raised ``error`` to interrupt or redirect a graph."""
+    return any(
+        base.__name__ == "GraphBubbleUp" and base.__module__ == "langgraph.errors"
+        for base in type(error).__mro__
+    )
 
 
 def _retry(state: Any, capture_io: bool) -> dict[str, Any]:

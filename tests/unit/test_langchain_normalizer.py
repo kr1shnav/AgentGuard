@@ -413,3 +413,24 @@ def test_ordinary_metadata_is_not_redacted(key) -> None:
         metadata={key: 1},
     )
     assert normalize_callback_event(event, run_id=uuid4()).payload["metadata"] == {key: 1}
+
+
+@pytest.mark.parametrize(
+    ("costs", "cached"), [([0], True), ([0, 0], True), ([0.1], False), ([None], False), ([], False)]
+)
+def test_cached_answers_are_marked(costs: list[Any], cached: bool) -> None:
+    usage = {"input_tokens": 1, "output_tokens": 1}
+    messages = [
+        chat(usage_metadata=usage if cost is None else {**usage, "total_cost": cost})
+        for cost in costs
+    ]
+    result = payload(K.LLM_END, data=llm_result(*messages))
+    assert result.get("cached", False) is cached
+    assert "total_cost" not in result.get("usage", {})
+
+
+def test_control_flow_of_langgraph_is_marked() -> None:
+    errors = pytest.importorskip("langgraph.errors")
+    assert payload(K.CHAIN_ERROR, data=errors.GraphInterrupt(()))["control_flow"] is True
+    assert "control_flow" not in payload(K.CHAIN_ERROR, data=errors.GraphRecursionError("x"))
+    assert "control_flow" not in payload(K.CHAIN_ERROR, data=ValueError("x"))
