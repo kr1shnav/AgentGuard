@@ -574,3 +574,41 @@ def test_answer_from_the_cache_is_marked(traces) -> None:
         assert end["usage"] == usage
         marks.append(end.get("cached", False))
     assert marks == [False, True]
+
+
+def test_time_to_first_token_is_measured_for_streams_only(traces) -> None:
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    chunks = [
+        AIMessageChunk(""),
+        AIMessageChunk("", tool_call_chunks=[{"name": "t", "args": "", "id": "1", "index": 0}]),
+        AIMessageChunk("late"),
+    ]
+
+    class Streaming(BaseChatModel):
+        count: int = 3
+
+        @property
+        def _llm_type(self):
+            return "streaming"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            raise NotImplementedError
+
+        def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+            for message in chunks[: self.count]:
+                yield ChatGenerationChunk(message=message)
+
+    def timing(model):
+        handle, run_id = traces.observe(model)
+        list(handle.stream("x"))
+        return traces.events(run_id)[-1].payload["timing"]
+
+    measured = timing(Streaming())
+    assert 0 < measured["time_to_first_token_seconds"] <= measured["duration_seconds"]
+    assert "time_to_first_token_seconds" not in timing(Streaming(count=1))
+    handle, run_id = traces.observe(FakeListChatModel(responses=["x"]))
+    handle.invoke("x")
+    assert set(traces.events(run_id)[-1].payload["timing"]) == {"duration_seconds"}

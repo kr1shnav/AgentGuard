@@ -148,6 +148,9 @@ def normalize_callback_event(
     if kind is CallbackKind.TOOL_END and _is_error_message(event.data):
         event_type = EventType.TOOL_FAILED
         payload["handled"] = True
+    timing = _mapping(event.timing, "timing", malformed)
+    if timing:
+        payload["timing"] = to_json(timing)
     if malformed:
         payload["malformed"] = list(dict.fromkeys(malformed))
 

@@ -130,6 +130,7 @@ def test_each_mode_records_the_same_complete_run(service, mode) -> None:
     assert run.status is RunStatus.COMPLETED
     assert run.agent_name == "Helper"
     assert run.metadata["framework"] == "openai-agents"
+    assert run.metadata["timing"]["duration_seconds"] > 0
     assert run.metadata["observation"] == {
         "failure_count": 0,
         "anomaly_count": 0,

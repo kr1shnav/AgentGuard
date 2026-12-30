@@ -1,13 +1,15 @@
 """LangChain callback handler which captures and forwards callback records.
 
 This is the only module of the integration importing LangChain at module level;
-it must therefore be imported lazily. It holds no lifecycle state;
-interpretation belongs to the normalizer and the observation.
+it must therefore be imported lazily. Apart from clock readings of open
+operations it holds no state; interpretation belongs to the normalizer and the
+observation.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -53,6 +55,8 @@ class AgentGuardCallbackHandler(BaseCallbackHandler):
     ) -> None:
         self._sink = sink
         self._on_failure = on_failure
+        # Monotonic start and first token of each open operation.
+        self._clocks: dict[UUID, tuple[float, float | None]] = {}
 
     def __copy__(self) -> Self:
         """Return the same handler; a copied config belongs to the same observation."""
@@ -155,6 +159,20 @@ class AgentGuardCallbackHandler(BaseCallbackHandler):
             tags=tags,
             metadata=metadata,
         )
+
+    def on_llm_new_token(
+        self, token: Any, *, chunk: Any = None, run_id: UUID, **kwargs: Any
+    ) -> None:
+        """Note when a streamed model call delivers its first content."""
+        try:
+            started, first = self._clocks.get(run_id, (None, None))
+            if started is None or first is not None:
+                return
+            # Leading chunks can be empty, and those of tool calls have no text.
+            if token or getattr(getattr(chunk, "message", None), "tool_call_chunks", None):
+                self._clocks[run_id] = (started, time.perf_counter())
+        except Exception as error:
+            self._report(CallbackKind.LLM_START, error)
 
     def on_llm_end(
         self,
@@ -342,6 +360,7 @@ class AgentGuardCallbackHandler(BaseCallbackHandler):
     ) -> None:
         timestamp = datetime.now(timezone.utc)
         try:
+            timing = self._timing(kind, run_id)
             name = kwargs.get("name")
             self._sink(
                 LangChainCallbackEvent(
@@ -354,6 +373,7 @@ class AgentGuardCallbackHandler(BaseCallbackHandler):
                     data=data,
                     tags=tags,
                     metadata=metadata,
+                    timing=timing,
                     extra={
                         key: kwargs[key] for key in _EXTRA_FIELDS if kwargs.get(key) is not None
                     },
@@ -361,6 +381,21 @@ class AgentGuardCallbackHandler(BaseCallbackHandler):
             )
         except Exception as error:
             self._report(kind, error)
+
+    def _timing(self, kind: CallbackKind, run_id: UUID) -> dict[str, float] | None:
+        """Start the clock of an operation, or stop and read it at the end."""
+        now = time.perf_counter()
+        if kind.is_start:
+            self._clocks[run_id] = (now, None)
+        if not kind.is_terminal:
+            return None
+        started, first = self._clocks.pop(run_id, (None, None))
+        if started is None:
+            return None
+        timing = {"duration_seconds": now - started}
+        if first is not None:
+            timing["time_to_first_token_seconds"] = first - started
+        return timing
 
     def _report(self, kind: CallbackKind, error: Exception) -> None:
         try:

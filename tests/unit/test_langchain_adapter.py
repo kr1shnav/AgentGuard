@@ -358,6 +358,16 @@ def test_normalize_uses_adapter_configuration(service) -> None:
     assert "input" not in event.payload
 
 
+def test_durations_are_measured(service) -> None:
+    handle, run_id = observe(service, INCREMENT)
+    handle.invoke(1)
+    (end,) = [e for e in service.get_events(run_id) if e.event_type == EventType.STEP_COMPLETED]
+    step = end.payload["timing"]
+    run = service.get_run(run_id).metadata["timing"]
+    assert set(step) == set(run) == {"duration_seconds"}
+    assert 0 <= step["duration_seconds"] <= run["duration_seconds"]
+
+
 def test_observation_error_names_the_framework() -> None:
     error = LangChainObservationError([OSError("secret"), OSError()], "result")
     assert str(error) == "2 LangChain observation failure(s): OSError"

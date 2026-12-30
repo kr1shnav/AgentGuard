@@ -64,6 +64,7 @@ class LangChainCallbackEvent:
     ``kind``. ``extra`` holds ``invocation_params``, ``tool_call_id``, and the
     ``inputs`` of a streamed chain, which are known only at its end. Both fields
     can contain sensitive values and are therefore excluded from ``repr``.
+    ``timing`` holds the measured durations of an ended operation.
     """
 
     kind: CallbackKind
@@ -76,3 +77,4 @@ class LangChainCallbackEvent:
     tags: Sequence[str] | None = None
     metadata: Mapping[str, Any] | None = field(default=None, repr=False)
     extra: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    timing: Mapping[str, float] | None = None

@@ -85,7 +85,8 @@ def callbacks_of(cls: type) -> set[str]:
 def test_every_upstream_callback_is_recorded_or_deliberately_ignored() -> None:
     assert callbacks_of(BaseCallbackHandler) - NOT_RECORDED == set(METHODS)
     assert set(METHODS) <= set(vars(AgentGuardCallbackHandler))
-    assert not NOT_RECORDED & set(vars(AgentGuardCallbackHandler))
+    # Tokens are timed, but not recorded.
+    assert NOT_RECORDED & set(vars(AgentGuardCallbackHandler)) == {"on_llm_new_token"}
     assert {call[2] for call in CALLS} == set(K)
 
 
@@ -321,3 +322,18 @@ def test_real_parallel_and_async_execution(capture: Capture) -> None:
         root = half[0]
         assert half[-1].run_id == root.run_id
         assert [e.parent_run_id for e in half if e.run_id != root.run_id] == [root.run_id] * 4
+
+
+def test_first_token_ignores_empty_chunks_and_unknown_runs(capture: Capture) -> None:
+    run_id = uuid4()
+    handler = capture.handler
+    handler.on_llm_new_token("early", run_id=run_id)
+    handler.on_llm_start({}, ["x"], run_id=run_id)
+    handler.on_llm_new_token("", run_id=run_id)
+    handler.on_llm_error(ValueError(), run_id=run_id)
+    assert set(capture.events[-1].timing) == {"duration_seconds"}
+    handler.on_llm_start({}, ["x"], run_id=run_id)
+    handler.on_llm_new_token([{"type": "text"}], run_id=run_id)
+    handler.on_llm_error(ValueError(), run_id=run_id)
+    assert "time_to_first_token_seconds" in capture.events[-1].timing
+    assert handler._clocks == {} and capture.failures == []

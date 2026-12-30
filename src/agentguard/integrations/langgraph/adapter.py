@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import importlib.metadata
 import threading
+import time
 from collections.abc import AsyncIterator, Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -130,6 +131,7 @@ class LangGraphObservation:
         self._active = False
         self._closed = False
         self._terminated = False
+        self._started = 0.0
         self._state_lock = threading.RLock()
 
     @property
@@ -211,7 +213,7 @@ class LangGraphObservation:
             self._closed = True
             try:
                 if self._active and self._run is not None and self._run.status == RunStatus.RUNNING:
-                    self._run = self._service.cancel_run(self._run)
+                    self._run = self._service.cancel_run(self._timed_run())
                     self._terminated = True
             finally:
                 self._active = False
@@ -233,6 +235,13 @@ class LangGraphObservation:
             self._active = True
         self._service.start_run(self._run)
         self._service.record_event(self._lifecycle_event(EventType.RUN_STARTED))
+        self._started = time.perf_counter()
+
+    def _timed_run(self) -> AgentRun:
+        """Return the run with its duration measured by a monotonic clock."""
+        assert self._run is not None
+        timing = {"duration_seconds": time.perf_counter() - self._started}
+        return self._run.model_copy(update={"metadata": {**self._run.metadata, "timing": timing}})
 
     def _record_item(self, item: Any, mode: str | list[str]) -> TraceEvent:
         event = self._adapter.normalize(item, run_id=self._run_id, stream_mode=mode)
@@ -260,7 +269,7 @@ class LangGraphObservation:
                 and self._run is not None
                 and self._run.status == RunStatus.RUNNING
             ):
-                self._run = self._service.complete_run(self._run)
+                self._run = self._service.complete_run(self._timed_run())
                 self._terminated = True
                 self._service.record_event(self._lifecycle_event(EventType.RUN_COMPLETED))
             self._active = False
@@ -275,7 +284,7 @@ class LangGraphObservation:
                 and self._run is not None
                 and self._run.status == RunStatus.RUNNING
             ):
-                self._run = self._service.fail_run(self._run)
+                self._run = self._service.fail_run(self._timed_run())
                 self._terminated = True
                 # The message can contain content, which cannot be excluded here.
                 description = describe_error(error, capture_message=False)
@@ -294,7 +303,7 @@ class LangGraphObservation:
                 and self._run is not None
                 and self._run.status == RunStatus.RUNNING
             ):
-                self._run = self._service.cancel_run(self._run)
+                self._run = self._service.cancel_run(self._timed_run())
                 self._terminated = True
             self._active = False
 

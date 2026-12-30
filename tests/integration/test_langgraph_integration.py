@@ -52,6 +52,7 @@ def test_real_basic_and_multi_node_graph(tmp_path: Path) -> None:
     assert events[-1].event_type == EventType.RUN_COMPLETED
     assert [event.sequence for event in events] == list(range(1, len(events) + 1))
     assert len([event for event in events if event.event_type == EventType.STEP_COMPLETED]) == 2
+    assert service.get_run(run_id).metadata["timing"]["duration_seconds"] > 0
     assert events[1].payload["update"] == {"first": {"value": 3}}
     assert events[2].payload["update"] == {"second": {"value": 6}}
     storage.close()

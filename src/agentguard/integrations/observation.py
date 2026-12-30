@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -63,6 +64,7 @@ class RunObservation:
         self._settings = settings
         self._framework_version = framework_version
         self._run: AgentRun | None = None
+        self._started = 0.0
         self._active = False
         self._closed = False
         self._failures: list[Exception] = []
@@ -138,6 +140,7 @@ class RunObservation:
                 except Exception as cleanup_error:
                     raise error from cleanup_error
                 raise
+            self._started = time.perf_counter()
             self._active = True
 
     def _reject_stored_run(self) -> None:
@@ -178,6 +181,7 @@ class RunObservation:
     def _finish(self, status: RunStatus, **payload: Any) -> None:
         """End the active run, collecting rather than raising persistence failures."""
         assert self._run is not None
+        timing = {"duration_seconds": time.perf_counter() - self._started}
         self._active = False
         summary = {
             "failure_count": len(self._failures),
@@ -185,7 +189,7 @@ class RunObservation:
             "incomplete_steps": self._incomplete_steps(),
         }
         run = self._run.model_copy(
-            update={"metadata": {**self._run.metadata, "observation": summary}}
+            update={"metadata": {**self._run.metadata, "timing": timing, "observation": summary}}
         )
         # The writes are independent: losing one must not cost the other.
         try:
