@@ -388,7 +388,8 @@ def test_normalization_does_not_import_langchain() -> None:
 @pytest.mark.parametrize(
     "key",
     ["api_key", "OPENAI_API_KEY", "apiKey", "password", "client_secret", "Authorization"]
-    + ["access_token", "accessToken", "token", "aws_credentials", "private-key"],
+    + ["access_token", "accessToken", "token", "aws_credentials", "private-key"]
+    + ["aws_access_key_id", "accessKey", "githubToken", "github_token", "pwd", "jwt", "cookie"],
 )
 def test_credentials_in_metadata_are_redacted(key) -> None:
     event = LangChainCallbackEvent(
@@ -401,7 +402,9 @@ def test_credentials_in_metadata_are_redacted(key) -> None:
     assert metadata == {key: "[redacted]", "nested": [{key: "[redacted]"}], "tenant": "a"}
 
 
-@pytest.mark.parametrize("key", ["ls_max_tokens", "tokenizer", "total_tokens", "thread_id"])
+@pytest.mark.parametrize(
+    "key", ["ls_max_tokens", "maxTokens", "tokenizer", "total_tokens", "thread_id", "author"]
+)
 def test_ordinary_metadata_is_not_redacted(key) -> None:
     event = LangChainCallbackEvent(
         kind=CallbackKind.CHAIN_START,

@@ -22,10 +22,11 @@ flowchart LR
 | `events.py` | `LangChainCallbackEvent`, an immutable record of one callback | No |
 | `serialization.py` | Total conversion of arbitrary values to JSON-compatible data | No |
 | `normalizer.py` | Pure mapping from a callback record to `TraceEvent` | No |
+| `compat.py` | Optional dependency and version check | Only lazily, when checked |
 | `handler.py` | `BaseCallbackHandler` subclass which only captures and forwards | Yes, `langchain_core` |
-| `adapter.py` | Adapter, observation, lifecycle, failure policy, version check | Only lazily, through `handler.py` |
+| `adapter.py` | Adapter, observation, lifecycle, failure policy, version check | Only lazily, when an execution starts |
 
-`handler.py` is imported only when an execution is observed, so AgentGuard and `agentguard.integrations.langchain` import without LangChain installed. No existing abstraction is replaced: `TraceRecorder` still assigns sequences and `TracingService` still persists.
+LangChain is imported only when an execution is observed, so AgentGuard and `agentguard.integrations.langchain` import without LangChain installed. No existing abstraction is replaced: `TraceRecorder` still assigns sequences and `TracingService` still persists.
 
 ## Dependency and compatibility
 

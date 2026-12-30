@@ -68,9 +68,9 @@ _MODEL_PARAMETERS = {
 # Metadata is retained even without capture_io, and frameworks copy configuration
 # values such as ``configurable["api_key"]`` into it.
 _CREDENTIAL_KEY = re.compile(
-    r"api[-_ ]?key|secret|passw(or)?d|authorization|credential|bearer|private[-_ ]?key"
-    r"|(^|[-_ ])token$|(access|auth|refresh|session|bearer)token",
-    re.IGNORECASE,
+    r"(?i:(api|access|private|signing|encryption)[-_ ]?key|secret|passw(or)?d|passphrase"
+    r"|authorization|credential|bearer|cookie|connection[-_ ]?string"
+    r"|(^|[-_ ])(token|pwd|jwt|auth)$)|[a-z]Token$"
 )
 _REDACTED = "[redacted]"
 _USAGE_COUNTS = {

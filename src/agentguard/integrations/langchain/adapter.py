@@ -297,7 +297,7 @@ class LangChainObservation:
 
     def _call_config(self, config: Mapping[str, Any] | None) -> dict[str, Any]:
         from langchain_core.callbacks import BaseCallbackManager
-        from langchain_core.runnables.config import ensure_config
+        from langchain_core.runnables import ensure_config
 
         from agentguard.integrations.langchain.handler import AgentGuardCallbackHandler
 

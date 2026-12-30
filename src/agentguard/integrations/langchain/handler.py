@@ -1,7 +1,8 @@
 """LangChain callback handler which captures and forwards callback records.
 
-This is the only module of the integration importing LangChain. It holds no
-lifecycle state; interpretation belongs to the normalizer and the observation.
+This is the only module of the integration importing LangChain at module level;
+it must therefore be imported lazily. It holds no lifecycle state;
+interpretation belongs to the normalizer and the observation.
 """
 
 from __future__ import annotations
