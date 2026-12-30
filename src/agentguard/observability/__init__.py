@@ -1,6 +1,14 @@
 """Spans, metrics, and diagnostics derived from recorded runs."""
 
+from agentguard.observability.export import (
+    ExportedTrace,
+    ExportError,
+    ExportFormat,
+    read_trace,
+    write_trace,
+)
 from agentguard.observability.failures import Failure, FailureReport, diagnose
+from agentguard.observability.loading import iter_run_events, load_trace
 from agentguard.observability.metrics import (
     EstimatedCost,
     ModelMetrics,
@@ -46,6 +54,9 @@ __all__ = [
     "DurationSource",
     "ErrorInfo",
     "EstimatedCost",
+    "ExportError",
+    "ExportFormat",
+    "ExportedTrace",
     "Failure",
     "FailureReport",
     "IssueCode",
@@ -72,4 +83,8 @@ __all__ = [
     "compute_metrics",
     "diagnose",
     "estimate_cost",
+    "iter_run_events",
+    "load_trace",
+    "read_trace",
+    "write_trace",
 ]
