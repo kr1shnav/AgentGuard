@@ -21,7 +21,9 @@ SUPPORTED_STREAM_MODES = frozenset(
     {"values", "updates", "messages", "custom", "debug", "checkpoints", "tasks"}
 )
 
+FRAMEWORK = "langgraph"
 INTERRUPT_KEY = "__interrupt__"
+METADATA_KEY = "__metadata__"
 
 
 def normalize_stream_item(
@@ -46,7 +48,10 @@ def normalize_stream_item(
         raise LangGraphNormalizationError("timestamp must be timezone-aware")
 
     if mode == "updates":
-        payload = _serializable_payload({"stream_mode": mode, "update": chunk})
+        payload = {
+            **_serializable_payload({"stream_mode": mode, "update": chunk}),
+            **_node_description(chunk),
+        }
         # An interrupted graph waits for input; no node has completed.
         interrupted = isinstance(chunk, Mapping) and set(chunk) == {INTERRUPT_KEY}
         event_type = EventType.CUSTOM if interrupted else EventType.STEP_COMPLETED
@@ -69,6 +74,20 @@ def normalize_stream_item(
     payload_key = mode
     payload = _serializable_payload({"stream_mode": mode, payload_key: chunk})
     return _event(run_id, event_type, event_timestamp, payload)
+
+
+def _node_description(chunk: Any) -> dict[str, Any]:
+    """Name the node which produced an update, if exactly one did."""
+    description: dict[str, Any] = {"source": {"framework": FRAMEWORK}}
+    if not isinstance(chunk, Mapping):
+        return description
+    nodes = [key for key in chunk if key not in (INTERRUPT_KEY, METADATA_KEY)]
+    if len(nodes) == 1:
+        description.update(name=str(nodes[0]), step_kind="node")
+    metadata = chunk.get(METADATA_KEY)
+    if isinstance(metadata, Mapping) and metadata.get("cached") is True:
+        description["cached"] = True
+    return description
 
 
 def normalize_multi_mode_item(

@@ -97,3 +97,23 @@ def test_naive_timestamp_is_rejected() -> None:
         normalize_stream_item(
             "updates", {"node": {}}, run_id=RUN_ID, timestamp=datetime(2026, 1, 1)
         )
+
+
+@pytest.mark.parametrize(
+    ("chunk", "expected"),
+    [
+        ({"a": None}, {"name": "a", "step_kind": "node"}),
+        ({"a": [{"x": 1}, {"x": 2}]}, {"name": "a", "step_kind": "node"}),
+        (
+            {"a": {}, "__metadata__": {"cached": True}},
+            {"name": "a", "step_kind": "node", "cached": True},
+        ),
+        ({"a": {}, "b": {}}, {}),
+        ({}, {}),
+        (None, {}),
+    ],
+)
+def test_updates_name_their_node_only_if_it_is_unambiguous(chunk, expected) -> None:
+    payload = normalize_stream_item("updates", chunk, run_id=uuid4()).payload
+    assert payload.pop("source") == {"framework": "langgraph"}
+    assert payload == {"stream_mode": "updates", "update": chunk, **expected}

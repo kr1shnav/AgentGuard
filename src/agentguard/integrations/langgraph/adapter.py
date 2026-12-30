@@ -25,6 +25,7 @@ from agentguard.integrations.langgraph.normalizer import (
     normalize_multi_mode_item,
     normalize_stream_item,
 )
+from agentguard.integrations.serialization import describe_error
 from agentguard.tracing.service import TracingService
 
 
@@ -154,7 +155,7 @@ class LangGraphObservation:
         except BaseException as error:
             primary_error = error
             try:
-                self._finish_failure()
+                self._finish_failure(error)
             except BaseException as cleanup_error:
                 raise error from cleanup_error
             raise
@@ -191,7 +192,7 @@ class LangGraphObservation:
         except BaseException as error:
             primary_error = error
             try:
-                self._finish_failure()
+                self._finish_failure(error)
             except BaseException as cleanup_error:
                 raise error from cleanup_error
             raise
@@ -264,7 +265,7 @@ class LangGraphObservation:
                 self._service.record_event(self._lifecycle_event(EventType.RUN_COMPLETED))
             self._active = False
 
-    def _finish_failure(self) -> None:
+    def _finish_failure(self, error: BaseException) -> None:
         with self._state_lock:
             if self._closed:
                 self._active = False
@@ -276,7 +277,11 @@ class LangGraphObservation:
             ):
                 self._run = self._service.fail_run(self._run)
                 self._terminated = True
-                self._service.record_event(self._lifecycle_event(EventType.RUN_FAILED))
+                # The message can contain content, which cannot be excluded here.
+                description = describe_error(error, capture_message=False)
+                self._service.record_event(
+                    self._lifecycle_event(EventType.RUN_FAILED, error=description)
+                )
             self._active = False
 
     def _finish_cancelled(self) -> None:
@@ -307,13 +312,13 @@ class LangGraphObservation:
             if hasattr(result, "__await__"):
                 await result
 
-    def _lifecycle_event(self, event_type: EventType) -> TraceEvent:
+    def _lifecycle_event(self, event_type: EventType, **payload: Any) -> TraceEvent:
         return TraceEvent(
             run_id=self._run_id,
             sequence=0,
             event_type=event_type,
             timestamp=datetime.now(timezone.utc),
-            payload={"framework": "langgraph"},
+            payload={"framework": "langgraph", **payload},
         )
 
 

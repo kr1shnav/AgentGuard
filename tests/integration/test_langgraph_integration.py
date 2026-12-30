@@ -176,3 +176,26 @@ def test_interrupted_graph_completes_and_can_be_resumed(tmp_path: Path, mode) ->
     assert "ok?" in str([event.payload for event in events])
     assert "yes" in str([event.payload for event in service.get_events(second)])
     storage.close()
+
+
+def test_failed_graph_records_the_error_type_only(tmp_path: Path) -> None:
+    pytest.importorskip("langgraph")
+    from langgraph.graph import START, StateGraph
+
+    class State(TypedDict):
+        value: int
+
+    def fail(state):
+        raise ValueError("private detail")
+
+    builder = StateGraph(State)
+    builder.add_node("fail", fail)
+    builder.add_edge(START, "fail")
+    service, storage = service_for(tmp_path / "failed.sqlite")
+    run_id = uuid4()
+    with pytest.raises(ValueError, match="private detail"):
+        LangGraphAdapter(service).observe(builder.compile(), run_id=run_id).consume({"value": 1})
+    terminal = service.get_events(run_id)[-1]
+    assert terminal.event_type == EventType.RUN_FAILED
+    assert terminal.payload == {"framework": "langgraph", "error": {"type": "ValueError"}}
+    storage.close()
