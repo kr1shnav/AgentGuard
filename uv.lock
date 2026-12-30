@@ -24,6 +24,9 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
 ]
+langchain = [
+    { name = "langchain-core" },
+]
 langgraph = [
     { name = "langgraph" },
 ]
@@ -31,6 +34,7 @@ langgraph = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115,<1.0" },
+    { name = "langchain-core", marker = "extra == 'langchain'", specifier = ">=1.7.5,<2.0" },
     { name = "langgraph", marker = "extra == 'langgraph'", specifier = ">=0.2,<1.0" },
     { name = "pydantic", specifier = ">=2.9,<3.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3,<9.0" },
@@ -40,7 +44,7 @@ requires-dist = [
     { name = "sqlalchemy", specifier = ">=2.0,<3.0" },
     { name = "typer", specifier = ">=0.12,<1.0" },
 ]
-provides-extras = ["dev", "langgraph"]
+provides-extras = ["dev", "langchain", "langgraph"]
 
 [[package]]
 name = "annotated-doc"

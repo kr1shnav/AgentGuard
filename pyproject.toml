@@ -24,6 +24,7 @@ dev = [
     "pytest-cov>=5.0,<7.0",
     "ruff>=0.8,<1.0",
 ]
+langchain = ["langchain-core>=1.7.5,<2.0"]
 langgraph = ["langgraph>=0.2,<1.0"]
 
 [project.scripts]
