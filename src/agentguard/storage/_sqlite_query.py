@@ -77,6 +77,14 @@ FAILED_EVENTS = _event_types("run_failed", "llm_failed", "tool_failed", "step_fa
 TOOL_EVENTS = _event_types("tool_started", "tool_completed", "tool_failed")
 MODEL_EVENTS = _event_types("llm_started", "llm_completed", "llm_failed")
 
+# Other filters gained little from an index; see scripts/benchmark_observability.py.
+# SQLite uses these only for the same expressions as in the queries, so a change
+# of an expression needs an index with a new name.
+INDEXES = {
+    "ix_runs_started_at_us": f"runs ({STARTED}, id)",
+    "ix_events_failed_run_id": f"events (run_id) WHERE {FAILED_EVENTS}",
+}
+
 
 def _json(function: str, column: str, path: str) -> ColumnElement[Any]:
     """Apply a JSON function, giving NULL for text that is not JSON."""

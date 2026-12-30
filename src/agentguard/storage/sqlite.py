@@ -32,7 +32,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 
 from agentguard.core.models import AgentRun, Trace, TraceEvent
-from agentguard.storage._sqlite_query import run_conditions, run_order
+from agentguard.storage._sqlite_query import INDEXES, run_conditions, run_order
 from agentguard.storage.exceptions import StorageError, StorageNotFoundError
 from agentguard.storage.query import RunPage, RunQuery
 
@@ -86,6 +86,36 @@ class SQLiteStorageBackend:
         )
         self._lock = RLock()
         self._metadata.create_all(self._engine)
+        self._create_indexes()
+
+    def _create_indexes(self) -> None:
+        """Create missing query indexes if this is possible without waiting.
+
+        They only make queries faster. A database that is read-only or being
+        written to is used without them, and the next opening tries again.
+        """
+        try:
+            with self._engine.connect() as connection:
+                existing = set(
+                    connection.exec_driver_sql(
+                        "SELECT name FROM sqlite_master WHERE type = 'index'"
+                    ).scalars()
+                )
+                missing = INDEXES.keys() - existing
+                if not missing:
+                    return
+                timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+                connection.exec_driver_sql("PRAGMA busy_timeout = 0")
+                try:
+                    for name in sorted(missing):
+                        connection.exec_driver_sql(
+                            f"CREATE INDEX IF NOT EXISTS {name} ON {INDEXES[name]}"
+                        )
+                    connection.commit()
+                finally:
+                    connection.exec_driver_sql(f"PRAGMA busy_timeout = {timeout}")
+        except SQLAlchemyError as exc:
+            _logger.debug("query indexes were not created: %s", exc)
 
     @staticmethod
     def _enable_foreign_keys(dbapi_connection: Any, _: Any) -> None:

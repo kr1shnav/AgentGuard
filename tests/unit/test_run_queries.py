@@ -1,6 +1,7 @@
 import logging
 import random
 import sqlite3
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -10,6 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import event
 
 from agentguard.core import AgentRun
 from agentguard.core.models import TraceEvent
@@ -22,6 +24,7 @@ from agentguard.storage import (
     StorageError,
     StorageNotFoundError,
 )
+from agentguard.storage._sqlite_query import INDEXES
 
 UTC = timezone.utc
 START = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -453,8 +456,6 @@ def test_large_result(storage: SQLiteStorageBackend) -> None:
 
 
 def test_page_and_total_come_from_one_state(tmp_path: Path) -> None:
-    from sqlalchemy import event
-
     database = tmp_path / "runs.sqlite"
     with SQLiteStorageBackend(database) as storage:
         # In WAL mode the writer can commit during the read.
@@ -603,3 +604,121 @@ def test_writers_are_not_blocked_during_iteration(tmp_path: Path) -> None:
 
         assert seen == list(range(1, 9))
         assert found(other, agent_name="agent") == {run}
+
+
+# Indexes
+
+
+def index_names(database: Path) -> set[str]:
+    with sqlite3.connect(database) as connection:
+        rows = connection.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+    connection.close()
+    return {name for (name,) in rows}
+
+
+def drop_indexes(database: Path) -> None:
+    """Give the database the schema of the versions without query indexes."""
+    with sqlite3.connect(database) as connection:
+        for name in INDEXES:
+            connection.execute(f"DROP INDEX {name}")
+    connection.close()
+
+
+@pytest.fixture
+def old_database(tmp_path: Path) -> tuple[Path, set[UUID]]:
+    database = tmp_path / "old.sqlite"
+    with SQLiteStorageBackend(database) as storage:
+        runs = {add_run(storage, ("tool_failed", {})), add_run(storage, ("run_failed", {}))}
+        add_run(storage, started_at=None)
+    drop_indexes(database)
+    return database, runs
+
+
+def test_old_database_gains_indexes_without_other_changes(
+    old_database: tuple[Path, set[UUID]],
+) -> None:
+    database, runs = old_database
+    with SQLiteStorageBackend(database) as storage:
+        assert INDEXES.keys() <= index_names(database)
+        indexed = storage.query_runs(RunQuery(has_failures=True, started_from=START))
+        drop_indexes(database)
+        assert storage.query_runs(RunQuery(has_failures=True, started_from=START)) == indexed
+        assert {run.id for run in indexed.runs} == runs
+
+
+def test_read_only_database_without_indexes_can_be_opened(
+    old_database: tuple[Path, set[UUID]],
+) -> None:
+    database, runs = old_database
+    with SQLiteStorageBackend(f"sqlite:///file:{database.as_posix()}?mode=ro&uri=true") as storage:
+        assert found(storage, has_failures=True) == runs
+        with pytest.raises(StorageError):
+            storage.save_run(AgentRun(agent_name="agent"))
+    assert not INDEXES.keys() & index_names(database)
+
+
+def test_database_locked_by_a_writer_is_opened_without_waiting(
+    old_database: tuple[Path, set[UUID]],
+) -> None:
+    database, runs = old_database
+    writer = sqlite3.connect(database, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    started = time.monotonic()
+    with SQLiteStorageBackend(database) as storage:
+        assert time.monotonic() - started < 2
+        assert found(storage, has_failures=True) == runs
+        writer.execute("ROLLBACK")
+        writer.close()
+        assert not INDEXES.keys() & index_names(database)
+        # Later writes wait for locks as before.
+        with storage._engine.connect() as connection:
+            assert connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one() == 5000
+    with SQLiteStorageBackend(database):
+        assert INDEXES.keys() <= index_names(database)
+
+
+@pytest.mark.parametrize("text", ["now", "", "garbage", "2460000.5", "2026-99-99T00:00:00+00:00"])
+def test_indexes_accept_any_stored_timestamp(tmp_path: Path, text: str) -> None:
+    database = tmp_path / "runs.sqlite"
+    with SQLiteStorageBackend(database) as storage:
+        run = add_run(storage)
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE runs SET started_at = ?", (text,))
+    connection.close()
+    drop_indexes(database)
+
+    with SQLiteStorageBackend(database) as storage:
+        assert INDEXES.keys() <= index_names(database)
+        assert storage.list_run_ids() == (run,)
+
+
+@pytest.mark.parametrize(
+    ("values", "index"),
+    [
+        ({}, "ix_runs_started_at_us"),
+        ({"descending": False}, "ix_runs_started_at_us"),
+        ({"started_from": START, "started_before": START}, "ix_runs_started_at_us"),
+        ({"has_failures": True}, "ix_events_failed_run_id"),
+        ({"has_failures": False}, "ix_events_failed_run_id"),
+    ],
+)
+def test_query_plans_use_the_indexes(
+    storage: SQLiteStorageBackend, values: dict[str, Any], index: str
+) -> None:
+    add_run(storage)
+    executed: list[tuple[str, Any]] = []
+
+    def record(_c: Any, _cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        executed.append((statement, parameters))
+
+    event.listen(storage._engine, "before_cursor_execute", record)
+    storage.query_runs(RunQuery(**values))
+    event.remove(storage._engine, "before_cursor_execute", record)
+
+    page, parameters = executed[-1]
+    with storage._engine.connect() as connection:
+        plan = connection.exec_driver_sql(f"EXPLAIN QUERY PLAN {page}", parameters).all()
+    details = " | ".join(row[3] for row in plan)
+    assert index in details
+    if index == "ix_runs_started_at_us":
+        assert "TEMP B-TREE" not in details
