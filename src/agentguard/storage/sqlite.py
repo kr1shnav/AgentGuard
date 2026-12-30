@@ -33,6 +33,7 @@ from sqlalchemy import (
 from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.schema import CreateTable
 
 from agentguard.core.models import AgentRun, Trace, TraceEvent
 from agentguard.storage._sqlite_query import INDEXES, run_conditions, run_order
@@ -136,7 +137,10 @@ class SQLiteStorageBackend:
         )
         self._lock = RLock()
         try:
-            self._metadata.create_all(self._engine)
+            with self._engine.begin() as connection:
+                # Checking first would fail if another process creates them meanwhile.
+                for table in self._metadata.sorted_tables:
+                    connection.execute(CreateTable(table, if_not_exists=True))
         except SQLAlchemyError as exc:
             self._engine.dispose()
             raise _storage_error("failed to open the database", exc) from exc

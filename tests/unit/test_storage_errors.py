@@ -1,5 +1,7 @@
 import sqlite3
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timezone
 
@@ -113,3 +115,20 @@ def test_timeout_of_a_database_url_is_kept(path) -> None:
     with SQLiteStorageBackend(f"sqlite:///{path}?timeout=7") as storage:
         with storage._engine.connect() as connection:
             assert connection.exec_driver_sql("PRAGMA busy_timeout").scalar() == 7000
+
+
+def test_new_database_can_be_opened_by_many_at_once(path) -> None:
+    for attempt in range(5):
+        target = path.with_name(f"{attempt}.sqlite")
+        barrier = threading.Barrier(6)
+
+        def use_database() -> None:
+            barrier.wait()
+            with SQLiteStorageBackend(target) as storage:
+                storage.save_run(AgentRun(agent_name="a"))
+
+        with ThreadPoolExecutor(6) as pool:
+            for result in [pool.submit(use_database) for _ in range(6)]:
+                result.result()
+        with SQLiteStorageBackend(target) as storage:
+            assert len(storage.list_run_ids()) == 6
