@@ -86,7 +86,7 @@ class OpenAIAgentsAdapter:
 
         if not isinstance(execution, Agent):
             raise AdapterError("execution must be an agents.Agent")
-        name = execution.name if execution.name.strip() else FRAMEWORK
+        name = to_json(execution.name) if execution.name.strip() else FRAMEWORK
         settings = ObservationSettings(**{"agent_name": name, **self._options})
         return OpenAIAgentsObservation(self._service, execution, run_id, settings)
 
