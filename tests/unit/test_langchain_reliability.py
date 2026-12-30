@@ -8,6 +8,7 @@ import logging
 import sqlite3
 import threading
 import weakref
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from uuid import uuid4
@@ -667,3 +668,52 @@ def test_logs_do_not_contain_captured_content(service, monkeypatch, caplog) -> N
         handle.invoke("secret-token")
     assert "OSError" in caplog.text
     assert "secret-token" not in caplog.text
+
+
+def test_converting_user_data_does_not_hold_the_observation_lock(service) -> None:
+    """A lock used by both user data and user code must not cause a deadlock."""
+    user_lock = threading.Lock()
+    converting = threading.Event()
+    holding = threading.Event()
+
+    class GuardedState(Mapping):
+        def __getitem__(self, key):
+            return 1
+
+        def __iter__(self):
+            return iter(["key"])
+
+        def __len__(self):
+            return 1
+
+        def items(self):
+            converting.set()
+            with user_lock:
+                return [("key", 1)]
+
+    inner = RunnableLambda(lambda value: value, name="inner")
+
+    def hold_lock_and_call(value, config):
+        with user_lock:
+            holding.set()
+            assert converting.wait(5)
+            return inner.invoke(value, config)
+
+    def pass_state(value, config):
+        assert holding.wait(5)
+        return inner.invoke(GuardedState(), config)
+
+    handle, run_id = observe(
+        service,
+        RunnableParallel(
+            first=RunnableLambda(hold_lock_and_call), second=RunnableLambda(pass_state)
+        ),
+    )
+    thread = threading.Thread(target=handle.invoke, args=(1,), daemon=True)
+    thread.start()
+    thread.join(10)
+
+    assert not thread.is_alive()
+    assert service.get_run(run_id).status is RunStatus.COMPLETED
+    assert handle.failures == ()
+    assert_contiguous(service.get_events(run_id))

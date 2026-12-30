@@ -306,46 +306,41 @@ class LangChainObservation:
 
     def _on_event(self, event: LangChainCallbackEvent) -> None:
         with self._lock:
+            tracked = self._prepare(event) if self._active else None
+        # Conversion runs user code, which must not wait on our lock: it could
+        # hold a lock needed by another thread that is inside a callback.
+        normalized = tracked and normalize_callback_event(
+            tracked, run_id=self._run_id, capture_io=self._settings.capture_io
+        )
+        with self._lock:
             if not self._active:
                 self._late_event_count += 1
-                _LOGGER.warning(
-                    "LangChain %s callback arrived after run %s ended and was not recorded",
-                    event.kind,
-                    self._run_id,
-                )
-                return
-            tracked = self._track(event)
-            if tracked is None:
+                problem = "arrived after the run ended"
+            elif normalized is None or not self._close_step(event):
                 self._anomaly_count += 1
-                _LOGGER.warning(
-                    "inconsistent LangChain %s callback in run %s was not recorded",
-                    event.kind,
-                    self._run_id,
-                )
+                problem = "is inconsistent"
+            else:
+                self._service.record_event(normalized)
                 return
-            self._service.record_event(
-                normalize_callback_event(
-                    tracked, run_id=self._run_id, capture_io=self._settings.capture_io
-                )
-            )
+        _LOGGER.warning(
+            "LangChain %s callback in run %s %s and was not recorded",
+            event.kind,
+            self._run_id,
+            problem,
+        )
 
-    def _track(self, event: LangChainCallbackEvent) -> LangChainCallbackEvent | None:
-        """Update open steps and complete ``event``, or return ``None`` if inconsistent."""
+    def _prepare(self, event: LangChainCallbackEvent) -> LangChainCallbackEvent | None:
+        """Open a started step and complete later events, or return ``None`` if inconsistent."""
+        step = self._open_steps.get(event.run_id)
         if event.kind.is_start:
-            if event.run_id in self._open_steps:
+            if step is not None:
                 return None
             self._open_steps[event.run_id] = _OpenStep(
                 event.name, event.component, event.parent_run_id
             )
             return event
-        if event.kind.is_terminal:
-            step = self._open_steps.pop(event.run_id, None)
-            if step is None:
-                return None
-        else:
-            step = self._open_steps.get(event.run_id)
-            if step is None:
-                return event
+        if step is None:
+            return None if event.kind.is_terminal else event
         parent_run_id = event.parent_run_id
         return replace(
             event,
@@ -353,6 +348,10 @@ class LangChainObservation:
             component=step.component if event.kind.is_terminal else event.component,
             parent_run_id=step.parent_run_id if parent_run_id is None else parent_run_id,
         )
+
+    def _close_step(self, event: LangChainCallbackEvent) -> bool:
+        """Close the step ended by ``event``; return whether it was still open."""
+        return not event.kind.is_terminal or (self._open_steps.pop(event.run_id, None) is not None)
 
     def _on_failure(self, error: Exception) -> None:
         with self._lock:
@@ -368,16 +367,17 @@ class LangChainObservation:
         self._raise_failures(result)
 
     def _finish_error(self, error: BaseException) -> None:
+        description = describe_error(error, self._settings.capture_io, [])
         with self._lock:
             if self._active:
                 cancelled = isinstance(error, (asyncio.CancelledError, GeneratorExit))
-                self._finish(RunStatus.CANCELLED if cancelled else RunStatus.FAILED, error)
+                self._finish(RunStatus.CANCELLED if cancelled else RunStatus.FAILED, description)
             count = len(self._failures)
         if count:
             with suppress(Exception):
                 error.add_note(f"AgentGuard: {count} observation failure(s) in run {self._run_id}")
 
-    def _finish(self, status: RunStatus, error: BaseException | None = None) -> None:
+    def _finish(self, status: RunStatus, error: dict[str, Any] | None = None) -> None:
         """End the active run, collecting rather than raising persistence failures."""
         assert self._run is not None
         self._active = False
@@ -390,10 +390,7 @@ class LangChainObservation:
                 self._record_lifecycle(EventType.RUN_COMPLETED)
             elif status is RunStatus.FAILED:
                 self._run = self._service.fail_run(run)
-                self._record_lifecycle(
-                    EventType.RUN_FAILED,
-                    error=describe_error(error, self._settings.capture_io, []),
-                )
+                self._record_lifecycle(EventType.RUN_FAILED, error=error)
             else:
                 self._run = self._service.cancel_run(run)
         except Exception as failure:
