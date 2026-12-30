@@ -1,0 +1,237 @@
+"""Timing and token figures of a run, computed from its trace."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Sequence
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from agentguard.core.enums import RunStatus
+from agentguard.observability.trace import (
+    Duration,
+    DurationSource,
+    RunTrace,
+    Span,
+    SpanKind,
+    SpanStatus,
+)
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class TimeStats(_Frozen):
+    """Distribution of known times. The mean is ``None`` if it is not representable."""
+
+    min_seconds: float
+    mean_seconds: float | None
+    max_seconds: float
+
+
+class OperationMetrics(_Frozen):
+    """Figures of a group of spans, including nested and cached calls.
+
+    ``cumulative_duration_seconds`` adds up the known durations. Calls can
+    overlap or contain each other, so it is not elapsed time.
+    """
+
+    calls: int = 0
+    failed: int = 0
+    interrupted: int = 0
+    incomplete: int = 0
+    cached: int = 0
+    calls_with_duration: int = 0
+    calls_with_measured_duration: int = 0
+    cumulative_duration_seconds: float | None = None
+    duration: TimeStats | None = None
+    calls_with_time_to_first_token: int = 0
+    time_to_first_token: TimeStats | None = None
+
+
+class TokenTotals(_Frozen):
+    """Sums of the reported token counts; ``None`` if no call reported the count.
+
+    Every model call is counted once. ``calls`` therefore omits answers from a
+    cache, calls inside a call which has usage itself, and calls without usage
+    which are represented by the calls inside them. ``complete`` means that all
+    ``calls`` reported input and output; the other counts can still be partial.
+    """
+
+    calls: int = 0
+    calls_with_usage: int = 0
+    complete: bool = True
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    reasoning_tokens: int | None = None
+
+
+class ModelMetrics(OperationMetrics):
+    """Figures of one model. An unreported name or provider is ``None``."""
+
+    provider: str | None = None
+    name: str | None = None
+    tokens: TokenTotals = Field(default_factory=TokenTotals)
+
+
+class ToolMetrics(OperationMetrics):
+    """Figures of one tool. An unreported name is ``None``."""
+
+    name: str | None = None
+
+
+class RunMetrics(_Frozen):
+    """Figures of one run. Models and tools are in the order of their first call."""
+
+    run_id: UUID
+    status: RunStatus
+    run_duration: Duration | None = None
+    trace_duration: Duration | None = None
+    spans: dict[SpanKind, dict[SpanStatus, int]] = Field(default_factory=dict)
+    llm: OperationMetrics = Field(default_factory=OperationMetrics)
+    tokens: TokenTotals = Field(default_factory=TokenTotals)
+    models: tuple[ModelMetrics, ...] = ()
+    tools: tuple[ToolMetrics, ...] = ()
+
+
+def compute_metrics(trace: RunTrace) -> RunMetrics:
+    """Compute the metrics of a run in time linear in its spans."""
+    spans: dict[SpanKind, dict[SpanStatus, int]] = {}
+    models: dict[tuple[str | None, str | None], list[Span]] = {}
+    tools: dict[str | None, list[Span]] = {}
+    for span in trace.spans:
+        statuses = spans.setdefault(span.kind, {})
+        statuses[span.status] = statuses.get(span.status, 0) + 1
+        if span.kind is SpanKind.LLM:
+            models.setdefault(_model_key(span), []).append(span)
+        elif span.kind is SpanKind.TOOL:
+            tools.setdefault(span.name, []).append(span)
+
+    counted = _counted_calls(trace)
+    return RunMetrics(
+        run_id=trace.run.id,
+        status=trace.run.status,
+        run_duration=trace.run_duration,
+        trace_duration=trace.trace_duration,
+        spans=spans,
+        llm=OperationMetrics(**_operation([s for s in trace.spans if s.kind is SpanKind.LLM])),
+        tokens=_tokens([span for span in trace.spans if span.id in counted]),
+        models=tuple(
+            ModelMetrics(
+                provider=provider,
+                name=name,
+                tokens=_tokens([span for span in calls if span.id in counted]),
+                **_operation(calls),
+            )
+            for (provider, name), calls in models.items()
+        ),
+        tools=tuple(ToolMetrics(name=name, **_operation(calls)) for name, calls in tools.items()),
+    )
+
+
+def _model_key(span: Span) -> tuple[str | None, str | None]:
+    return (span.model.provider, span.model.name) if span.model else (None, None)
+
+
+def _counted_calls(trace: RunTrace) -> set[UUID]:
+    """Return the model calls whose usage counts, as described in ``TokenTotals``."""
+    ordered = [span for _, span in trace.walk()]
+    containing: set[UUID] = set()  # Spans with a model call somewhere below.
+    for span in reversed(ordered):
+        parent = trace.parent(span)
+        if parent and (span.kind is SpanKind.LLM or span.id in containing):
+            containing.add(parent.id)
+    counted: set[UUID] = set()
+    covered: set[UUID] = set()  # Spans whose usage, or that of an ancestor, includes all below.
+    for span in ordered:
+        parent = trace.parent(span)
+        if parent and parent.id in covered:
+            covered.add(span.id)
+        elif span.kind is SpanKind.LLM and not span.cached:
+            if span.usage is not None:
+                covered.add(span.id)
+                counted.add(span.id)
+            elif span.id not in containing:
+                counted.add(span.id)
+    return counted
+
+
+def _operation(spans: Sequence[Span]) -> dict[str, object]:
+    """Return the fields of ``OperationMetrics``."""
+    durations = [span.duration for span in spans if span.duration is not None]
+    seconds = [duration.seconds for duration in durations]
+    first_tokens = [
+        span.time_to_first_token_seconds
+        for span in spans
+        if span.time_to_first_token_seconds is not None
+    ]
+    return {
+        "calls": len(spans),
+        "failed": sum(span.status is SpanStatus.FAILED for span in spans),
+        "interrupted": sum(span.status is SpanStatus.INTERRUPTED for span in spans),
+        "incomplete": sum(span.status is SpanStatus.INCOMPLETE for span in spans),
+        "cached": sum(span.cached for span in spans),
+        "calls_with_duration": len(durations),
+        "calls_with_measured_duration": sum(
+            duration.source is DurationSource.MEASURED for duration in durations
+        ),
+        "cumulative_duration_seconds": _sum_seconds(seconds),
+        "duration": _time_stats(seconds),
+        "calls_with_time_to_first_token": len(first_tokens),
+        "time_to_first_token": _time_stats(first_tokens),
+    }
+
+
+def _time_stats(seconds: Sequence[float]) -> TimeStats | None:
+    if not seconds:
+        return None
+    total = _sum_seconds(seconds)
+    return TimeStats(
+        min_seconds=min(seconds),
+        mean_seconds=None if total is None else total / len(seconds),
+        max_seconds=max(seconds),
+    )
+
+
+def _sum_seconds(seconds: Sequence[float]) -> float | None:
+    try:
+        return math.fsum(seconds) if seconds else None
+    except OverflowError:
+        return None
+
+
+def _tokens(calls: Sequence[Span]) -> TokenTotals:
+    usages = [span.usage for span in calls if span.usage is not None]
+    return TokenTotals(
+        calls=len(calls),
+        calls_with_usage=len(usages),
+        complete=len(usages) == len(calls)
+        and all(u.input_tokens is not None and u.output_tokens is not None for u in usages),
+        input_tokens=_sum_known(usage.input_tokens for usage in usages),
+        output_tokens=_sum_known(usage.output_tokens for usage in usages),
+        total_tokens=_sum_known(usage.total_tokens for usage in usages),
+        cached_input_tokens=_sum_known(usage.cached_input_tokens for usage in usages),
+        cache_write_tokens=_sum_known(usage.cache_write_tokens for usage in usages),
+        reasoning_tokens=_sum_known(usage.reasoning_tokens for usage in usages),
+    )
+
+
+def _sum_known(counts: Iterable[int | None]) -> int | None:
+    known = [count for count in counts if count is not None]
+    return sum(known) if known else None
+
+
+__all__ = [
+    "ModelMetrics",
+    "OperationMetrics",
+    "RunMetrics",
+    "TimeStats",
+    "TokenTotals",
+    "ToolMetrics",
+    "compute_metrics",
+]

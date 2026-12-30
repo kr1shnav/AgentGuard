@@ -1,6 +1,15 @@
 """Spans, metrics, and diagnostics derived from recorded runs."""
 
 from agentguard.observability.failures import Failure, FailureReport, diagnose
+from agentguard.observability.metrics import (
+    ModelMetrics,
+    OperationMetrics,
+    RunMetrics,
+    TimeStats,
+    TokenTotals,
+    ToolMetrics,
+    compute_metrics,
+)
 from agentguard.observability.trace import (
     Duration,
     DurationSource,
@@ -25,13 +34,20 @@ __all__ = [
     "FailureReport",
     "IssueCode",
     "ModelInfo",
+    "ModelMetrics",
+    "OperationMetrics",
+    "RunMetrics",
     "RunTrace",
     "Span",
     "SpanKind",
     "SpanStatus",
+    "TimeStats",
+    "TokenTotals",
     "TokenUsage",
+    "ToolMetrics",
     "TraceBuilder",
     "TraceIssue",
     "build_trace",
+    "compute_metrics",
     "diagnose",
 ]
