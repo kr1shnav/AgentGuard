@@ -203,3 +203,26 @@ def test_dispatcher_registration_integrates_without_changing_direct_recording(
     assert persisted[0].id == dispatched.id
     assert [event.sequence for event in persisted] == [1, 2]
     storage.close()
+
+
+@pytest.mark.parametrize("event_type", [EventType.LLM_FAILED, EventType.STEP_FAILED])
+def test_failure_event_types_round_trip_through_storage(
+    tmp_path: Path, event_type: EventType
+) -> None:
+    run = start_run(AgentRun(agent_name="failing-agent"))
+    with SQLiteStorageBackend(tmp_path / "failures.sqlite") as storage:
+        service = TracingService(storage, TraceRecorder())
+        service.start_run(run)
+        service.record_event(
+            TraceEvent(
+                run_id=run.id,
+                sequence=0,
+                event_type=event_type,
+                timestamp=run.started_at,
+                payload={"error": {"type": "RuntimeError"}},
+            )
+        )
+        (stored,) = service.get_events(run.id)
+
+    assert stored.event_type == event_type
+    assert stored.sequence == 1

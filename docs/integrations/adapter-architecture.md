@@ -66,9 +66,9 @@ Each event receives a new AgentGuard event UUID. Source IDs remain under namespa
 | Activity | Event | Required relationship/payload |
 | --- | --- | --- |
 | Execution starts/ends/fails | `run_started`, `run_completed`, `run_failed` | `run_id`; input/output/error and source metadata. |
-| Model invocation | `llm_started`, `llm_completed` | optional `step_id`; model/provider/usage/request/response/error. |
+| Model invocation | `llm_started`, `llm_completed`, `llm_failed` | optional `step_id`; model/provider/usage/request/response/error. |
 | Tool invocation | `tool_started`, `tool_completed`, `tool_failed` | source tool-call ID, name, input/output/error, parent. |
-| Node/task/step | `step_started`, `step_completed` | stable step ID, name/type, parent context. |
+| Node/task/step | `step_started`, `step_completed`, `step_failed` | stable step ID, name/type, parent context. |
 | Agent/message update | `agent_message` | role/content shape and source metadata. |
 | Framework-specific signal | `custom` | source kind, original metadata, and `unsupported: true` when applicable. |
 

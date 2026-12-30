@@ -28,11 +28,13 @@ The adapter observes execution through supported public integration points. Mapp
 | `run_failed` | A run ended with failure. Failure details belong in the payload. |
 | `llm_started` | An LLM operation began. |
 | `llm_completed` | An LLM operation completed, including its normalized result metadata. |
+| `llm_failed` | An LLM operation failed or was interrupted. |
 | `tool_started` | A tool invocation began. |
 | `tool_completed` | A tool invocation completed successfully. |
 | `tool_failed` | A tool invocation failed. |
 | `step_started` | A trace step began. |
 | `step_completed` | A trace step completed. |
+| `step_failed` | A trace step failed or was interrupted. |
 | `agent_message` | An agent-produced message or observable agent communication. |
 | `custom` | An integration-specific event that does not fit the standard taxonomy. |
 
