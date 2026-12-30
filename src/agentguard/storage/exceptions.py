@@ -16,3 +16,11 @@ class TransientStorageError(StorageError):
 
     The database was busy or locked, and the transaction was rolled back.
     """
+
+
+class StorageClosedError(StorageError):
+    """Raised when an operation needs a storage backend that was closed."""
+
+
+class StorageQueueFullError(StorageError):
+    """Raised when a write was not accepted because too many are pending."""
