@@ -124,7 +124,7 @@ Each duration carries its source, `measured` or `derived`. Derived values depend
 
 `TokenUsage` has input, output, total, cached input, cache-write, and reasoning tokens. A value which was not reported is `None`, not zero. If only the total is missing, it is input plus output.
 
-Only `llm` spans are counted. A span below another `llm` span with usage is not counted again, and neither is a call answered from a cache, which repeats the usage of the original call. An aggregate gives the number of calls and of calls with usage, so a partial sum can be recognised.
+Only `llm` spans are counted. A span below another `llm` span with usage is not counted again, and neither is a call answered from a cache, which repeats the usage of the original call. A span without usage that contains other `llm` spans is represented by them. An aggregate gives the number of calls and of calls with usage, so a partial sum can be recognised.
 
 Cached input and cache writes are parts of the input, and reasoning tokens are part of the output. The OpenAI Agents SDK reports a missing detail as zero, which cannot be told apart from a real zero.
 

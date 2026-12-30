@@ -1,5 +1,6 @@
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
@@ -7,6 +8,13 @@ import pytest
 from agentguard.core.enums import RunStatus
 from agentguard.core.models import AgentRun
 from agentguard.observability.metrics import RunMetrics, TokenTotals, compute_metrics
+from agentguard.observability.pricing import (
+    CostAssumption,
+    CostUnavailable,
+    ModelPrice,
+    PricingTable,
+    ReportedCost,
+)
 from agentguard.observability.trace import (
     Duration,
     DurationSource,
@@ -19,6 +27,22 @@ from agentguard.observability.trace import (
 from agentguard.observability.usage import TokenUsage
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+PRICING = PricingTable(
+    currency="EUR",
+    source="invented for tests",
+    updated=date(2026, 1, 1),
+    prices=(
+        ModelPrice(model="fictional-a", input_per_million="0.1", output_per_million="0.2"),
+        ModelPrice(
+            model="fictional-b",
+            input_per_million=1,
+            output_per_million=2,
+            cached_input_per_million="0.5",
+        ),
+    ),
+)
 
 
 def span(kind=SpanKind.LLM, seconds=None, ttft=None, model=None, tokens=None, **fields) -> Span:
@@ -226,8 +250,92 @@ def test_time_is_linear_in_spans(nested) -> None:
         parent = spans[-1].id if nested else None
     recorded = trace(*spans)
     started = time.perf_counter()
-    metrics = compute_metrics(recorded)
+    metrics = compute_metrics(recorded, PRICING)
     # Generous: quadratic behaviour would take minutes.
     assert time.perf_counter() - started < 10
     assert metrics.llm.calls == 25_000
     assert metrics.tokens.calls == (1 if nested else 25_000)
+
+
+def reported(amount, currency="USD") -> ReportedCost:
+    return ReportedCost(amount=amount, currency=currency)
+
+
+def test_cost_without_pricing_is_unavailable() -> None:
+    cost = compute_metrics(trace(span(tokens=(1, 1), model=("p", "fictional-a")))).cost
+    assert cost.pricing is None and cost.reported == {}
+    assert cost.estimated.amount is None and cost.estimated.currency is None
+    assert not cost.estimated.complete
+    assert cost.estimated.unavailable == {CostUnavailable.NO_PRICING: 1}
+
+
+def test_cost_of_a_run_without_model_calls_is_zero() -> None:
+    estimated = compute_metrics(trace(), PRICING).cost.estimated
+    assert (estimated.amount, estimated.complete, estimated.billable_calls) == (0, True, 0)
+
+
+def test_estimated_cost_states_its_coverage() -> None:
+    metrics = compute_metrics(
+        trace(
+            *(span(tokens=(1, 1), model=("p", "fictional-a")) for _ in range(3)),
+            span(tokens=(1, 0), model=("p", "fictional-b")),
+            span(model=("p", "fictional-a"), status=SpanStatus.FAILED),
+            span(tokens=(9, 9), model=("p", "fictional-unpriced")),
+            span(tokens=(9, 9), model=("p", "fictional-a"), cached=True),
+        ),
+        PRICING,
+    )
+    estimated = metrics.cost.estimated
+    assert estimated.amount == Decimal("0.0000019")
+    assert (estimated.currency, estimated.billable_calls, estimated.estimated_calls) == (
+        "EUR",
+        6,
+        4,
+    )
+    assert not estimated.complete
+    assert estimated.unavailable == {
+        CostUnavailable.MISSING_USAGE: 1,
+        CostUnavailable.NO_PRICE_FOR_MODEL: 1,
+    }
+    assert estimated.assumptions == (CostAssumption.CACHED_INPUT_UNKNOWN,)
+    assert metrics.cost.pricing.model_dump(mode="json") == {
+        "currency": "EUR",
+        "source": "invented for tests",
+        "updated": "2026-01-01",
+    }
+    first, second, unpriced = (model.estimated_cost for model in metrics.models)
+    assert (first.amount, first.billable_calls, first.complete) == (Decimal("9E-7"), 4, False)
+    assert (second.amount, second.complete) == (Decimal("0.000001"), True)
+    assert unpriced.amount is None
+    assert RunMetrics.model_validate_json(metrics.model_dump_json()) == metrics
+    assert metrics.model_dump(mode="json")["cost"]["estimated"]["amount"] == "0.0000019"
+
+
+def test_nested_calls_are_billed_once() -> None:
+    outer = span(tokens=(10, 0), model=("p", "fictional-a"))
+    inner = span(tokens=(9, 0), model=("p", "fictional-a"), parent_id=outer.id)
+    estimated = compute_metrics(trace(outer, inner), PRICING).cost.estimated
+    assert (estimated.amount, estimated.billable_calls) == (Decimal("0.000001"), 1)
+
+
+def test_reported_costs_stay_apart_from_estimates_and_other_currencies() -> None:
+    cost = compute_metrics(
+        trace(
+            span(tokens=(1, 1), model=("p", "fictional-a"), reported_cost=reported("0.1")),
+            span(reported_cost=reported("0.2")),
+            span(SpanKind.TOOL, reported_cost=reported(1, "EUR")),
+            span(reported_cost=reported(5), cached=True),
+        ),
+        PRICING,
+    ).cost
+    assert cost.reported == {"USD": Decimal("0.3"), "EUR": 1}
+    assert cost.reported_spans == 3
+    assert cost.estimated.amount == Decimal("3E-7")
+
+
+def test_reported_cost_of_a_parent_includes_its_children() -> None:
+    agent = span(SpanKind.AGENT, reported_cost=reported(3))
+    step = span(SpanKind.STEP, parent_id=agent.id)
+    call = span(parent_id=step.id, reported_cost=reported(2))
+    cost = compute_metrics(trace(call, step, agent)).cost
+    assert cost.reported == {"USD": 3} and cost.reported_spans == 1

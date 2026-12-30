@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agentguard.core.enums import EventType, RunStatus
 from agentguard.core.models import AgentRun, TraceEvent
+from agentguard.observability.pricing import ReportedCost
 from agentguard.observability.usage import TokenUsage
 
 
@@ -126,6 +127,7 @@ class Span(_Frozen):
     time_to_first_token_seconds: float | None = None
     model: ModelInfo | None = None
     usage: TokenUsage | None = None
+    reported_cost: ReportedCost | None = None
     error: ErrorInfo | None = None
     handled: bool = False
     cached: bool = False
@@ -363,6 +365,7 @@ class TraceBuilder:
             ),
             time_to_first_token_seconds=_seconds(timing, "time_to_first_token_seconds"),
             usage=TokenUsage.from_payload(payload.get("usage")),
+            reported_cost=ReportedCost.from_payload(payload.get("cost")),
             error=_error(payload),
             handled=payload.get("handled") is True,
             cached=payload.get("cached") is True,

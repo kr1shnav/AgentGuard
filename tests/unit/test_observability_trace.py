@@ -2,6 +2,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,6 +18,7 @@ from agentguard.observability import (
     TokenUsage,
     TraceBuilder,
     build_trace,
+    compute_metrics,
 )
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -312,6 +314,18 @@ def test_unexpected_payloads_are_ignored() -> None:
     assert span.handled is False
     assert span.duration.source is DurationSource.DERIVED
     assert span.time_to_first_token_seconds is None
+
+
+def test_reported_cost_is_read_from_the_end_of_a_call() -> None:
+    recording = Recording()
+    recording.step("llm", cost={"amount": 0.1, "currency": "EUR"})
+    recording.step("llm", cost={"amount": "0.1", "currency": "euro"})
+    trace = recording.trace()
+    assert [str(s.reported_cost and s.reported_cost.amount) for s in trace.spans] == ["0.1", "None"]
+    cost = compute_metrics(trace).cost
+    assert cost.reported == {"EUR": Decimal("0.1")}
+    assert cost.estimated.amount is None and cost.pricing is None
+    assert RunTrace.model_validate_json(trace.model_dump_json()) == trace
 
 
 def test_deep_traces_do_not_recurse() -> None:

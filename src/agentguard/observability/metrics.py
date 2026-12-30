@@ -1,14 +1,27 @@
-"""Timing and token figures of a run, computed from its trace."""
+"""Timing, token, and cost figures of a run, computed from its trace."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import date
+from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from agentguard.core.enums import RunStatus
+from agentguard.observability.pricing import (
+    Amount,
+    CostAssumption,
+    CostEstimate,
+    CostUnavailable,
+    PricingTable,
+    ReportedCost,
+    estimate_cost,
+    sum_amounts,
+)
 from agentguard.observability.trace import (
     Duration,
     DurationSource,
@@ -71,12 +84,51 @@ class TokenTotals(_Frozen):
     reasoning_tokens: int | None = None
 
 
+class EstimatedCost(_Frozen):
+    """Sum of the estimates for the calls which are counted in ``TokenTotals``.
+
+    ``amount`` covers ``estimated_calls`` only and is ``None`` if there is no
+    estimate; ``unavailable`` counts the other calls by reason. ``complete``
+    means that pricing was given and every billable call has an estimate.
+    """
+
+    amount: Amount | None = None
+    currency: str | None = None
+    billable_calls: int = 0
+    estimated_calls: int = 0
+    complete: bool = False
+    unavailable: dict[CostUnavailable, int] = Field(default_factory=dict)
+    assumptions: tuple[CostAssumption, ...] = ()
+
+
+class PricingInfo(_Frozen):
+    """Origin of the prices used for an estimate."""
+
+    currency: str
+    source: str
+    updated: date | None = None
+
+
+class RunCost(_Frozen):
+    """Estimated and provider-reported cost. They are alternatives, not parts of a sum.
+
+    ``reported`` has one total per currency. A cost reported inside a span with
+    a reported cost, or for an answer from a cache, is not included.
+    """
+
+    estimated: EstimatedCost = Field(default_factory=EstimatedCost)
+    pricing: PricingInfo | None = None
+    reported: dict[str, Amount] = Field(default_factory=dict)
+    reported_spans: int = 0
+
+
 class ModelMetrics(OperationMetrics):
     """Figures of one model. An unreported name or provider is ``None``."""
 
     provider: str | None = None
     name: str | None = None
     tokens: TokenTotals = Field(default_factory=TokenTotals)
+    estimated_cost: EstimatedCost = Field(default_factory=EstimatedCost)
 
 
 class ToolMetrics(OperationMetrics):
@@ -97,10 +149,14 @@ class RunMetrics(_Frozen):
     tokens: TokenTotals = Field(default_factory=TokenTotals)
     models: tuple[ModelMetrics, ...] = ()
     tools: tuple[ToolMetrics, ...] = ()
+    cost: RunCost = Field(default_factory=RunCost)
 
 
-def compute_metrics(trace: RunTrace) -> RunMetrics:
-    """Compute the metrics of a run in time linear in its spans."""
+def compute_metrics(trace: RunTrace, pricing: PricingTable | None = None) -> RunMetrics:
+    """Compute the metrics of a run in time linear in its spans.
+
+    Costs are only estimated with ``pricing``.
+    """
     spans: dict[SpanKind, dict[SpanStatus, int]] = {}
     models: dict[tuple[str | None, str | None], list[Span]] = {}
     tools: dict[str | None, list[Span]] = {}
@@ -113,6 +169,8 @@ def compute_metrics(trace: RunTrace) -> RunMetrics:
             tools.setdefault(span.name, []).append(span)
 
     counted = _counted_calls(trace)
+    billable = [span for span in trace.spans if span.id in counted]
+    estimates = {span.id: estimate_cost(span.usage, span.model, pricing) for span in billable}
     return RunMetrics(
         run_id=trace.run.id,
         status=trace.run.status,
@@ -120,17 +178,28 @@ def compute_metrics(trace: RunTrace) -> RunMetrics:
         trace_duration=trace.trace_duration,
         spans=spans,
         llm=OperationMetrics(**_operation([s for s in trace.spans if s.kind is SpanKind.LLM])),
-        tokens=_tokens([span for span in trace.spans if span.id in counted]),
+        tokens=_tokens(billable),
         models=tuple(
-            ModelMetrics(
-                provider=provider,
-                name=name,
-                tokens=_tokens([span for span in calls if span.id in counted]),
-                **_operation(calls),
-            )
-            for (provider, name), calls in models.items()
+            _model_metrics(key, calls, estimates, pricing) for key, calls in models.items()
         ),
         tools=tuple(ToolMetrics(name=name, **_operation(calls)) for name, calls in tools.items()),
+        cost=_run_cost(trace, list(estimates.values()), pricing),
+    )
+
+
+def _model_metrics(
+    key: tuple[str | None, str | None],
+    calls: Sequence[Span],
+    estimates: Mapping[UUID, CostEstimate],
+    pricing: PricingTable | None,
+) -> ModelMetrics:
+    billable = [span for span in calls if span.id in estimates]
+    return ModelMetrics(
+        provider=key[0],
+        name=key[1],
+        tokens=_tokens(billable),
+        estimated_cost=_estimate([estimates[span.id] for span in billable], pricing),
+        **_operation(calls),
     )
 
 
@@ -159,6 +228,55 @@ def _counted_calls(trace: RunTrace) -> set[UUID]:
             elif span.id not in containing:
                 counted.add(span.id)
     return counted
+
+
+def _run_cost(
+    trace: RunTrace, estimates: Sequence[CostEstimate], pricing: PricingTable | None
+) -> RunCost:
+    info = None
+    if pricing is not None:
+        info = PricingInfo(
+            currency=pricing.currency, source=pricing.source, updated=pricing.updated
+        )
+    costs = _reported_costs(trace)
+    by_currency: dict[str, list[Decimal]] = {}
+    for cost in costs:
+        by_currency.setdefault(cost.currency, []).append(cost.amount)
+    return RunCost(
+        estimated=_estimate(estimates, pricing),
+        pricing=info,
+        reported={currency: sum_amounts(values) for currency, values in by_currency.items()},
+        reported_spans=len(costs),
+    )
+
+
+def _reported_costs(trace: RunTrace) -> list[ReportedCost]:
+    """Return the outermost reported costs of executed operations."""
+    costs = []
+    covered: set[UUID] = set()
+    for _, span in trace.walk():
+        parent = trace.parent(span)
+        cost = span.reported_cost
+        if parent and parent.id in covered:
+            covered.add(span.id)
+        elif cost is not None and not span.cached:
+            covered.add(span.id)
+            costs.append(cost)
+    return costs
+
+
+def _estimate(estimates: Sequence[CostEstimate], pricing: PricingTable | None) -> EstimatedCost:
+    amounts = [estimate.amount for estimate in estimates if estimate.amount is not None]
+    known = pricing is not None and (bool(amounts) or not estimates)
+    return EstimatedCost(
+        amount=sum_amounts(amounts) if known else None,
+        currency=pricing.currency if pricing else None,
+        billable_calls=len(estimates),
+        estimated_calls=len(amounts),
+        complete=pricing is not None and len(amounts) == len(estimates),
+        unavailable=Counter(e.unavailable for e in estimates if e.unavailable is not None),
+        assumptions=tuple(sorted({item for e in estimates for item in e.assumptions})),
+    )
 
 
 def _operation(spans: Sequence[Span]) -> dict[str, object]:
@@ -227,8 +345,11 @@ def _sum_known(counts: Iterable[int | None]) -> int | None:
 
 
 __all__ = [
+    "EstimatedCost",
     "ModelMetrics",
     "OperationMetrics",
+    "PricingInfo",
+    "RunCost",
     "RunMetrics",
     "TimeStats",
     "TokenTotals",

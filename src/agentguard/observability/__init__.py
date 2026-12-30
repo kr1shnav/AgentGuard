@@ -2,13 +2,25 @@
 
 from agentguard.observability.failures import Failure, FailureReport, diagnose
 from agentguard.observability.metrics import (
+    EstimatedCost,
     ModelMetrics,
     OperationMetrics,
+    PricingInfo,
+    RunCost,
     RunMetrics,
     TimeStats,
     TokenTotals,
     ToolMetrics,
     compute_metrics,
+)
+from agentguard.observability.pricing import (
+    CostAssumption,
+    CostEstimate,
+    CostUnavailable,
+    ModelPrice,
+    PricingTable,
+    ReportedCost,
+    estimate_cost,
 )
 from agentguard.observability.trace import (
     Duration,
@@ -27,15 +39,24 @@ from agentguard.observability.trace import (
 from agentguard.observability.usage import TokenUsage
 
 __all__ = [
+    "CostAssumption",
+    "CostEstimate",
+    "CostUnavailable",
     "Duration",
     "DurationSource",
     "ErrorInfo",
+    "EstimatedCost",
     "Failure",
     "FailureReport",
     "IssueCode",
     "ModelInfo",
     "ModelMetrics",
+    "ModelPrice",
     "OperationMetrics",
+    "PricingInfo",
+    "PricingTable",
+    "ReportedCost",
+    "RunCost",
     "RunMetrics",
     "RunTrace",
     "Span",
@@ -50,4 +71,5 @@ __all__ = [
     "build_trace",
     "compute_metrics",
     "diagnose",
+    "estimate_cost",
 ]
