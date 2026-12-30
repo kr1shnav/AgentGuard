@@ -75,6 +75,8 @@ A hook runs inside the span it belongs to, so `get_current_span()` identifies it
 
 A model call has failed when its last attempt left an error on the model span and the agent span fails too. A call cancelled while waiting for a retry therefore stays incomplete, and a retried call is one step. A tool error is `handled` when the tool's end hook still ran or its span has an output.
 
+Some errors, such as a blocking input guardrail or an unknown tool, are left only on the `turn` span. An agent whose last turn failed is therefore `step_failed`.
+
 Without tracing, tool failures, guardrails, nested runs, and parents of tools started before their agent are not available. A failed model call is then an incomplete step of a failed run.
 
 ## Event mapping
@@ -151,7 +153,7 @@ As for LangChain. Observers never raise into the SDK. Failures to normalize or p
 - Encrypted reasoning and inline binary data are always replaced by a marker.
 - Keys which look like credentials are redacted in custom span data.
 
-The SDK's own export is separate. It sends traces to OpenAI by default when an API key is available, and the adapter neither enables nor disables it. It does not open traces, replace processors, or change `RunConfig`. Conversely, the SDK's `trace_include_sensitive_data` does not limit what hooks deliver to AgentGuard; `capture_io` does.
+The SDK's own export is separate. It sends traces to OpenAI by default when an API key is available, and the adapter neither enables nor disables it. It does not open traces, replace processors, or change `RunConfig`. An application can remove the exporter with `set_trace_processors([])` at startup without affecting AgentGuard, unlike disabling tracing. Conversely, the SDK's `trace_include_sensitive_data` does not limit what hooks deliver to AgentGuard; `capture_io` does.
 
 ## Implementation order
 

@@ -55,15 +55,6 @@ _CALL_BOUNDARIES = frozenset({StepKind.AGENT, StepKind.TOOL, StepKind.GUARDRAIL}
 _MAX_ENDED_SPANS = 4096
 
 
-@dataclass(frozen=True, slots=True)
-class OpenStep:
-    """A step which has started but not ended."""
-
-    source_id: str
-    name: str | None
-    kind: StepKind
-
-
 @dataclass(slots=True)
 class _Node:
     """An open span. ``source_id`` is the nearest recorded step, or its own."""
@@ -79,6 +70,7 @@ class _Node:
     input: Any = MISSING
     output: Any = MISSING
     returned: bool = False
+    turn_error: StepError | None = None
 
 
 @dataclass(slots=True)
@@ -129,7 +121,6 @@ class RunCapture:
         self._lock = threading.Lock()
         self._nodes: dict[str, _Node] = {}
         self._ended: OrderedDict[str, str | None] = OrderedDict()
-        self._open: dict[str, OpenStep] = {}
         self._call: _ModelCall | None = None
         self._hooked = _HookState()
         self._counter = 0
@@ -138,11 +129,6 @@ class RunCapture:
     def final_output_seen(self) -> bool:
         """Return whether an agent of the observed run produced a final output."""
         return self._final_output_seen
-
-    def open_steps(self) -> tuple[OpenStep, ...]:
-        """Return the steps without an end, in the order they started."""
-        with self._lock:
-            return tuple(self._open.values())
 
     def hooks(self, user_hooks: Any = None) -> Any:
         """Return hooks which observe the run and delegate to ``user_hooks``."""
@@ -232,7 +218,6 @@ class RunCapture:
                 # The other fields are known only at the end.
                 **{key: content[key] for key in ("name", "input", "from_agent") if key in content},
             )
-            self._add_open(event)
         self._emit(event)
 
     def _tool_call_id(self, span: Span[Any], call_id: str) -> None:
@@ -261,11 +246,15 @@ class RunCapture:
                 node.call.model = content.get("model") or node.call.model
                 return
             if node.started is None:
+                agent = _nearest(node.parent, StepKind.AGENT)
+                if data.type == "turn" and agent is not None:
+                    agent.turn_error = error  # Only the last turn decides.
                 return
+            if node.kind is StepKind.AGENT and error is None:
+                error = node.turn_error
             if node.kind is StepKind.AGENT and error is not None:
                 events.extend(self._fail_call(node, timestamp))
             events.append(_ended_event(node, content, error, timestamp))
-            self._open.pop(node.started.source_id, None)
         for event in events:
             self._emit(event)
 
@@ -290,7 +279,6 @@ class RunCapture:
         if call is None or call.error is None or _nearest(call.node, StepKind.AGENT) is not agent:
             return
         self._call = None
-        self._open.pop(call.started.source_id, None)
         yield replace(
             call.started,
             phase=Phase.FAILED,
@@ -314,7 +302,6 @@ class RunCapture:
             )
             self._hooked.agent = event
             self._hooked.agent_open = True
-            self._add_open(event)
         self._emit(event)
 
     def _agent_ended(self, output: Any) -> None:
@@ -359,7 +346,6 @@ class RunCapture:
                 input={"instructions": instructions, "input": items},
             )
             self._call = _ModelCall(event, node)
-            self._add_open(event)
         self._emit(event)
 
     def _llm_ended(self, response: Any) -> None:
@@ -368,7 +354,6 @@ class RunCapture:
             call, self._call = self._call, None
             if call is None:
                 return
-            self._open.pop(call.started.source_id, None)
         self._emit(
             replace(
                 call.started,
@@ -405,7 +390,6 @@ class RunCapture:
                 input=arguments,
             )
             self._hooked.tools.append(_HookTool(event, id(tool)))
-            self._add_open(event)
         self._emit(event)
 
     def _tool_ended(self, context: Any, tool: Any, result: Any) -> None:
@@ -423,7 +407,6 @@ class RunCapture:
             step = self._take_hook_tool(call_id, id(tool))
             if step is None:
                 return
-            self._open.pop(step.started.source_id, None)
         self._emit(
             replace(
                 step.started,
@@ -475,11 +458,7 @@ class RunCapture:
         if agent is None or not self._hooked.agent_open:
             return None
         self._hooked.agent_open = False
-        self._open.pop(agent.source_id, None)
         return replace(agent, phase=Phase.COMPLETED, timestamp=_now(), signal=signal, output=output)
-
-    def _add_open(self, event: AgentsEvent) -> None:
-        self._open[event.source_id] = OpenStep(event.source_id, event.name, event.kind)
 
     # Failure isolation
 

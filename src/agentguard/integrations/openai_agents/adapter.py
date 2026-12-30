@@ -17,7 +17,7 @@ from agentguard.integrations.openai_agents.compat import (
     check_optional_dependency,
     installed_version,
 )
-from agentguard.integrations.openai_agents.events import AgentsEvent
+from agentguard.integrations.openai_agents.events import AgentsEvent, Phase, StepKind
 from agentguard.integrations.openai_agents.exceptions import OpenAIAgentsObservationError
 from agentguard.integrations.openai_agents.normalizer import (
     FRAMEWORK,
@@ -124,6 +124,8 @@ class OpenAIAgentsObservation(RunObservation):
         super().__init__(service, run_id, settings, installed_version())
         self._agent = agent
         self._capture: RunCapture | None = None
+        # Name and kind of the steps whose end has not been accepted.
+        self._open_steps: dict[str, tuple[str | None, StepKind]] = {}
 
     async def run(self, input: Any, **kwargs: Any) -> Any:
         """Await ``Runner.run`` and return its result."""
@@ -189,6 +191,10 @@ class OpenAIAgentsObservation(RunObservation):
         )
         with self._lock:
             if self._active and normalized:
+                if event.phase is Phase.STARTED:
+                    self._open_steps[event.source_id] = (event.name, event.kind)
+                else:
+                    self._open_steps.pop(event.source_id, None)
                 self._service.record_event(normalized)
                 return
             self._late_event_count += 1
@@ -253,15 +259,16 @@ class OpenAIAgentsObservation(RunObservation):
         super()._finish(status, **payload)
 
     def _incomplete_steps(self) -> list[dict[str, Any]]:
-        assert self._capture is not None
-        return [
+        steps = [
             {
-                "step_id": str(derive_step_id(self._run_id, step.source_id)),
-                "name": to_json(step.name),
-                "step_kind": step.kind.value,
+                "step_id": str(derive_step_id(self._run_id, source_id)),
+                "name": to_json(name),
+                "step_kind": kind.value,
             }
-            for step in self._capture.open_steps()
+            for source_id, (name, kind) in self._open_steps.items()
         ]
+        self._open_steps.clear()
+        return steps
 
 
 class ObservedStream:

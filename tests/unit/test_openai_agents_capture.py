@@ -66,6 +66,11 @@ class Observed:
         self.error: BaseException | None = None
         self.output: Any = None
 
+    def open_steps(self) -> tuple[AgentsEvent, ...]:
+        """Return the start records without an end."""
+        ended = {event.source_id for event in self.events if event.phase is not Phase.STARTED}
+        return tuple(e for e in self.events if e.source_id not in ended)
+
     async def run(self, agent: Any, *, hooks: Any = None, stream: bool = False, **kwargs: Any):
         kwargs["hooks"] = self.capture.hooks(hooks)
         try:
@@ -151,7 +156,7 @@ def test_simple_run(stream: bool) -> None:
     assert end.output == "done"
     assert end.output_type == "str"
     assert all(e.timestamp.tzinfo for e in observed.events)
-    assert observed.capture.open_steps() == ()
+    assert observed.open_steps() == ()
     assert observed.capture.final_output_seen
 
 
@@ -235,7 +240,7 @@ def test_parallel_calls_of_the_same_tool(config: Any) -> None:
     assert {e.tool_call_id: e.output for e in ended} == {"c9": "9", "c5": "5", "c1": "1"}
     assert {e.source_id for e in started} == {e.source_id for e in ended}
     assert len({e.source_id for e in ended}) == 3
-    assert observed.capture.open_steps() == ()
+    assert observed.open_steps() == ()
 
 
 def test_handoff() -> None:
@@ -267,7 +272,7 @@ def test_nested_agent_tool(stream: bool) -> None:
     nested = [e for e in observed.of(StepKind.LLM, Phase.STARTED) if e.mechanism is Mechanism.SPAN]
     assert [e.parent_source_id for e in nested] == [started["inner"].source_id] * 2
     assert len(observed.of(StepKind.LLM, Phase.STARTED)) == 4
-    assert observed.capture.open_steps() == ()
+    assert observed.open_steps() == ()
 
 
 def test_custom_spans_attach_to_the_nearest_step() -> None:
@@ -318,7 +323,7 @@ def test_model_failure(stream: bool) -> None:
     assert failed.error.type == "RuntimeError"
     assert "model down" in failed.error.message
     assert failed.input is MISSING
-    assert observed.capture.open_steps() == ()
+    assert observed.open_steps() == ()
 
 
 def test_model_failure_without_task_and_turn_spans() -> None:
@@ -373,7 +378,7 @@ def test_cancelled_model_call_remains_open() -> None:
     )
     assert isinstance(observed.error, asyncio.CancelledError)
     assert observed.of(StepKind.LLM, Phase.FAILED) == []
-    (step,) = observed.capture.open_steps()
+    (step,) = observed.open_steps()
     assert step.kind is StepKind.LLM
     assert step.source_id == observed.one(StepKind.LLM, Phase.STARTED).source_id
 
@@ -388,7 +393,7 @@ def test_model_call_cancelled_between_retries_remains_open() -> None:
     observed = Observed()
     asyncio.run(_cancel_when(observed, agent, ready))
     assert observed.of(StepKind.LLM, Phase.FAILED) == []
-    assert [step.kind for step in observed.capture.open_steps()] == [StepKind.LLM]
+    assert [step.kind for step in observed.open_steps()] == [StepKind.LLM]
 
 
 def test_tracing_disabled_records_hook_steps() -> None:
@@ -413,12 +418,12 @@ def test_tracing_disabled_records_hook_steps() -> None:
     assert observed.of(StepKind.LLM, Phase.STARTED)[-1].parent_source_id == second.source_id
     ended = observed.of(StepKind.AGENT, Phase.COMPLETED)
     assert [e.output for e in ended] == [MISSING, "from b"]
-    assert observed.capture.open_steps() == ()
+    assert observed.open_steps() == ()
 
 
 def test_tracing_disabled_leaves_failed_steps_open() -> None:
     observed = observe(make_agent("a", [call("fatal")], tools=[fatal]), run_config=NO_TRACING)
-    assert [step.kind for step in observed.capture.open_steps()] == [
+    assert [step.kind for step in observed.open_steps()] == [
         StepKind.AGENT,
         StepKind.TOOL,
     ]
@@ -564,7 +569,7 @@ def test_failing_sink_does_not_affect_the_run(config: Any) -> None:
     )
     assert observed.output == "done"
     assert len(observed.failures) == 8
-    assert observed.capture.open_steps() == ()
+    assert observed.open_steps() == ()
 
 
 def test_failing_failure_handler_does_not_affect_the_run() -> None:
