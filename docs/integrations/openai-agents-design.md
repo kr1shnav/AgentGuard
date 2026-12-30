@@ -73,6 +73,8 @@ A hook runs inside the span it belongs to, so `get_current_span()` identifies it
 | Guardrail, MCP tool listing, custom span | Its span only |
 | `task` and `turn` spans | Not recorded. They can be switched off by the user; children are attached to the nearest recorded ancestor |
 
+A model call has failed when its last attempt left an error on the model span and the agent span fails too. A call cancelled while waiting for a retry therefore stays incomplete, and a retried call is one step. A tool error is `handled` when the tool's end hook still ran or its span has an output.
+
 Without tracing, tool failures, guardrails, nested runs, and parents of tools started before their agent are not available. A failed model call is then an incomplete step of a failed run.
 
 ## Event mapping
