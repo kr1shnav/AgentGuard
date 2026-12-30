@@ -115,6 +115,8 @@ Framework callbacks are partly synchronous, and called in the loop or in other t
 
 If the task is cancelled at one of these points, the remaining writes of the run are completed first, blocking the loop. Otherwise the stored run would stay in the state `running`.
 
+The LangGraph adapter reads the stream itself, and stops at the first failure to store an item. It therefore also waits after each item.
+
 No lock is held while waiting. Pending writes and failures are tracked for each run, so one run never receives the failures of another.
 
 When the call returns, the run is stored, or the failures are in `handle.failures` and are raised as before. Synchronous entry points of an adapter block at these points instead.

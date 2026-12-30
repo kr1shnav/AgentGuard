@@ -761,6 +761,7 @@ def test_callbacks_on_a_full_queue_do_not_stop_the_loop_forever(path, lock) -> N
 def test_concurrent_recoveries_and_records_do_not_fail(service) -> None:
     async def main():
         run = new_run()
+        await service.start_run(run)
         for _ in range(5):
             for _ in range(5):
                 service._recorder.record(new_event(run.id))
