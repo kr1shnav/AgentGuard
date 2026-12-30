@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from agentguard.core.models import AgentRun, Trace, TraceEvent
+from agentguard.storage.query import RunPage, RunQuery
 
 
 @runtime_checkable
@@ -56,3 +58,30 @@ class StorageBackend(Protocol):
 
     def clear(self) -> None:
         """Atomically clear all stored history."""
+
+
+@runtime_checkable
+class QueryableStorage(StorageBackend, Protocol):
+    """Storage that can also search runs and read long histories in batches.
+
+    Implementing it is optional; check with ``isinstance`` before use.
+    """
+
+    def query_runs(self, query: RunQuery) -> RunPage:
+        """Return one page of matching runs in a deterministic order.
+
+        The page and the total describe the same state of the storage.
+        """
+
+    def iter_events(
+        self, run_id: UUID, *, after_sequence: int = -1, batch_size: int = 500
+    ) -> Iterator[TraceEvent]:
+        """Iterate over events with a greater sequence in sequence order.
+
+        Events are read in batches, and the storage is not locked in between.
+        Events appended meanwhile can therefore be included.
+
+        Raises:
+            StorageNotFoundError: On the call if no run with ``run_id`` is
+                stored, or during iteration if the run was deleted meanwhile.
+        """

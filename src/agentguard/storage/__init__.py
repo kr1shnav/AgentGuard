@@ -2,10 +2,15 @@
 
 from agentguard.storage.exceptions import StorageError, StorageNotFoundError
 from agentguard.storage.factory import create_storage_backend
-from agentguard.storage.protocol import StorageBackend
+from agentguard.storage.protocol import QueryableStorage, StorageBackend
+from agentguard.storage.query import RunPage, RunQuery, RunSort
 from agentguard.storage.sqlite import SQLiteStorageBackend
 
 __all__ = [
+    "QueryableStorage",
+    "RunPage",
+    "RunQuery",
+    "RunSort",
     "SQLiteStorageBackend",
     "StorageBackend",
     "StorageError",

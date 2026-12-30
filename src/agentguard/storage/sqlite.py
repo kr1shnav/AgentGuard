@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
@@ -20,6 +22,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     delete,
+    func,
     insert,
     select,
     update,
@@ -29,7 +32,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 
 from agentguard.core.models import AgentRun, Trace, TraceEvent
+from agentguard.storage._sqlite_query import run_conditions, run_order
 from agentguard.storage.exceptions import StorageError, StorageNotFoundError
+from agentguard.storage.query import RunPage, RunQuery
+
+_logger = logging.getLogger(__name__)
 
 
 class SQLiteStorageBackend:
@@ -178,6 +185,78 @@ class SQLiteStorageBackend:
             except (SQLAlchemyError, ValueError) as exc:
                 raise StorageError("failed to list stored runs") from exc
 
+    def query_runs(self, query: RunQuery) -> RunPage:
+        """Return one page of matching runs.
+
+        A run whose stored metadata is not a JSON object is returned with empty
+        metadata and logged, so that one damaged record does not hide others.
+        """
+        conditions = run_conditions(query, self._runs, self._events)
+        total = select(func.count()).select_from(self._runs).where(*conditions)
+        page = (
+            select(self._runs)
+            .where(*conditions)
+            .order_by(*run_order(query))
+            .limit(query.limit)
+            .offset(query.offset)
+        )
+        with self._lock:
+            try:
+                with self._engine.connect() as connection:
+                    # The driver does not open a transaction for reads, and
+                    # without one a writer could commit between the statements.
+                    connection.exec_driver_sql("BEGIN")
+                    count = connection.execute(total).scalar_one()
+                    rows = connection.execute(page).mappings().all() if count > query.offset else ()
+                runs = tuple(self._run_from_row(self._readable(row)) for row in rows)
+            except (SQLAlchemyError, TypeError, ValueError) as exc:
+                raise StorageError("failed to query runs") from exc
+        return RunPage(runs=runs, total=count, limit=query.limit, offset=query.offset)
+
+    def iter_events(
+        self, run_id: UUID, *, after_sequence: int = -1, batch_size: int = 500
+    ) -> Iterator[TraceEvent]:
+        """Iterate over events in batches, without a lock between them."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be positive")
+        with self._lock:
+            try:
+                with self._engine.connect() as connection:
+                    known = self._run_exists(connection, run_id)
+            except SQLAlchemyError as exc:
+                raise StorageError(f"failed to retrieve events for run {run_id}") from exc
+        if not known:
+            raise StorageNotFoundError(f"run {run_id} is not stored")
+        return self._event_batches(run_id, after_sequence, batch_size)
+
+    def _event_batches(
+        self, run_id: UUID, after_sequence: int, batch_size: int
+    ) -> Iterator[TraceEvent]:
+        while True:
+            with self._lock:
+                try:
+                    with self._engine.connect() as connection:
+                        rows = connection.execute(
+                            select(self._events)
+                            .where(
+                                self._events.c.run_id == str(run_id),
+                                self._events.c.sequence > after_sequence,
+                            )
+                            .order_by(self._events.c.sequence)
+                            .limit(batch_size)
+                        ).mappings()
+                        events = [self._event_from_row(row) for row in rows]
+                        last = len(events) < batch_size
+                        deleted = last and not self._run_exists(connection, run_id)
+                except (SQLAlchemyError, TypeError, ValueError) as exc:
+                    raise StorageError(f"failed to retrieve events for run {run_id}") from exc
+            if deleted:
+                raise StorageNotFoundError(f"run {run_id} was deleted while it was read")
+            yield from events
+            if last:
+                return
+            after_sequence = events[-1].sequence
+
     def delete_run(self, run_id: UUID) -> None:
         """Delete a run and its events atomically."""
         with self._lock:
@@ -252,6 +331,19 @@ class SQLiteStorageBackend:
     @staticmethod
     def _serialize_json(value: Any) -> str:
         return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+    @staticmethod
+    def _readable(row: Any) -> dict[str, Any]:
+        """Return a run row, replacing metadata that is not a JSON object."""
+        values = dict(row)
+        try:
+            readable = isinstance(json.loads(values["metadata"]), dict)
+        except (TypeError, ValueError):
+            readable = False
+        if not readable:
+            _logger.warning("stored metadata of run %s is not a JSON object", values["id"])
+            values["metadata"] = "{}"
+        return values
 
     @staticmethod
     def _run_from_row(row: Any) -> AgentRun:
