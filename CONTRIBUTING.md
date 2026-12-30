@@ -1,21 +1,51 @@
 # Contributing to AgentGuard
 
-Thanks for contributing. AgentGuard is currently in its foundation phase; keep changes small, focused, and aligned with [docs/specification.md](docs/specification.md).
+Thanks for contributing. AgentGuard is in early development: tracing, storage, framework integrations, and observability are implemented, while the testing and evaluation engine and the dashboard are planned. Keep changes small, focused, and aligned with the [specification](docs/specification.md), which lists the status of each capability.
 
 ## Development setup
 
-Install the project and development dependencies with:
+AgentGuard requires Python 3.11 or later and [uv](https://docs.astral.sh/uv/). Install the project with the development dependencies and all integrations:
 
 ```bash
-uv sync --extra dev
+uv sync --extra dev --extra langchain --extra langgraph --extra openai-agents
 ```
 
-Run the checks with:
+Tests of an integration are skipped if its framework is not installed, so install all of them before you validate a change.
+
+## Validation
+
+Run these checks before you commit; all must pass:
 
 ```bash
 uv run pytest
 uv run ruff check .
+uv run ruff format --check .
+git diff --check
 ```
 
-Please add or update tests for implemented behaviour. Keep the core independent of optional integrations, and do not add infrastructure dependencies outside the documented scope.
+`uv run ruff format .` applies the formatting. While you work, run only the affected tests, for example `uv run pytest tests/unit/test_run_queries.py`. For test coverage, use `uv run pytest --cov=agentguard`.
 
+| Directory | Tests |
+| --- | --- |
+| `tests/unit` | Single modules |
+| `tests/integration` | Adapters with their real frameworks, storage, concurrency, and the examples in the guides |
+| `tests/e2e` | Complete workflows from an execution to the CLI |
+
+- Add or update tests for implemented behaviour, and a regression test for a fixed defect.
+- Tests must not need API keys or call paid services. Use fake or scripted models.
+- Examples in the integration and observability guides are executed by tests. Update both together.
+- If you change run queries or indexes, compare the results of `uv run python scripts/benchmark_observability.py`.
+
+## Architecture boundaries
+
+- Keep the core independent of optional integrations. Framework imports belong in the package of the adapter only, and its dependency in an optional extra.
+- Adapters use public framework interfaces and must not change the results of an agent. New ones follow the [adapter architecture](docs/integrations/adapter-architecture.md).
+- Events are the stored record. Derive spans, metrics, and failures from them in `agentguard.observability` instead of storing them; see the [observability architecture](docs/observability-architecture.md).
+- Keep `StorageBackend` stable, because other backends may implement it. Optional capabilities have their own protocol, such as `QueryableStorage`.
+- Report unknown values as unknown, not as zero, and do not add model prices to the code.
+- With content capture disabled, inputs, outputs, and error messages must not reach the database.
+- Do not add infrastructure dependencies outside the documented scope.
+
+## Commits
+
+Make one logical change per commit, together with its tests and documentation. Use [Conventional Commits](https://www.conventionalcommits.org/), such as `fix(storage): report failures to open a database as storage errors`.
