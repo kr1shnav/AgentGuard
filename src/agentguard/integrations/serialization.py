@@ -18,6 +18,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from agentguard.integrations.errors import error_category
+
 # Well below the nesting limits of pydantic, json, and deepcopy, which all
 # process the result, usually from within an already deep user call stack.
 MAX_DEPTH = 64
@@ -81,8 +83,11 @@ def redact(value: Any) -> Any:
 
 
 def describe_error(error: Any, capture_message: bool) -> dict[str, Any]:
-    """Return the type and, if requested, the message of an exception."""
+    """Return the type, the category if known, and, if requested, the message."""
     result: dict[str, Any] = {"type": type_name(error)}
+    category = error_category(error)
+    if category is not None:
+        result["category"] = category.value
     if capture_message and issubclass(type(error), BaseException):
         try:
             result["message"] = to_json(str(error))

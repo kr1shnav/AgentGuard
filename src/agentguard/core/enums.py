@@ -42,6 +42,20 @@ class ToolCallStatus(StrEnum):
     FAILED = "failed"
 
 
+class ErrorCategory(StrEnum):
+    """Categories of errors which can be determined from the exception class."""
+
+    TIMEOUT = "timeout"
+    CANCELLED = "cancelled"
+    RATE_LIMIT = "rate_limit"
+    AUTHENTICATION = "authentication"
+    CONNECTION = "connection"
+    LIMIT_EXCEEDED = "limit_exceeded"
+    GUARDRAIL = "guardrail"
+    INVALID_OUTPUT = "invalid_output"
+    UNCLASSIFIED = "unclassified"
+
+
 class EventType(StrEnum):
     """Standard categories for normalized trace events."""
 

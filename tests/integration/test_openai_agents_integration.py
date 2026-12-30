@@ -199,7 +199,11 @@ def test_model_failure(traces) -> None:
     steps = traces.steps(run_id, RunStatus.FAILED)
     assert steps.one("llm_failed").payload["error"]["type"] == "ConnectionError"
     error = traces.service.get_events(run_id)[-1].payload["error"]
-    assert error == {"type": "ConnectionError", "message": "offline"}
+    assert error == {
+        "type": "ConnectionError",
+        "category": "connection",
+        "message": "offline",
+    }
 
 
 @pytest.mark.parametrize("streamed", [False, True])
