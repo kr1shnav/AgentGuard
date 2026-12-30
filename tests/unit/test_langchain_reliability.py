@@ -200,7 +200,7 @@ def test_storage_lost_until_the_end_does_not_change_the_result(service, database
 
     handle, _ = observe(service, RunnableLambda(drop), on_observation_error="warn")
     assert handle.invoke(1) == 1
-    assert len(handle.failures) == 2  # The step end and the run completion.
+    assert len(handle.failures) == 3  # The step end, the run status, and the terminal event.
     assert not handle.active
 
 
@@ -717,3 +717,33 @@ def test_converting_user_data_does_not_hold_the_observation_lock(service) -> Non
     assert service.get_run(run_id).status is RunStatus.COMPLETED
     assert handle.failures == ()
     assert_contiguous(service.get_events(run_id))
+
+
+def test_stored_run_id_is_rejected_without_changing_the_run(database) -> None:
+    calls = []
+    run_id = uuid4()
+    for attempt in range(2):
+        with SQLiteStorageBackend(database) as storage:
+            service = TracingService(storage, TraceRecorder())
+            handle = LangChainAdapter(service).observe(RunnableLambda(calls.append), run_id=run_id)
+            if attempt == 0:
+                handle.invoke(1)
+                expected = service.get_run(run_id), service.get_events(run_id)
+                continue
+            with pytest.raises(AdapterError, match="already stored"):
+                handle.invoke(1)
+            assert (service.get_run(run_id), service.get_events(run_id)) == expected
+    assert calls == [1]
+
+
+def test_status_and_terminal_event_are_written_independently(service, monkeypatch) -> None:
+    def failing(run):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(service, "complete_run", failing)
+    handle, run_id = observe(service, INCREMENT)
+    with pytest.raises(LangChainObservationError):
+        handle.invoke(1)
+
+    assert len(handle.failures) == 1
+    assert types(service, run_id)[-1] == EventType.RUN_COMPLETED

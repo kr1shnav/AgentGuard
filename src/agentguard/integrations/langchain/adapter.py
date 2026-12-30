@@ -27,6 +27,7 @@ from agentguard.integrations.langchain.normalizer import (
     normalize_callback_event,
 )
 from agentguard.integrations.langchain.serialization import to_json
+from agentguard.storage.exceptions import StorageNotFoundError
 from agentguard.tracing.service import TracingService
 
 _LOGGER = logging.getLogger(__name__)
@@ -272,6 +273,7 @@ class LangChainObservation:
                     },
                 )
             )
+            self._reject_stored_run()
             self._run = run
             self._service.start_run(run)
             try:
@@ -284,6 +286,14 @@ class LangChainObservation:
                 raise
             self._active = True
         return call_config
+
+    def _reject_stored_run(self) -> None:
+        """Refuse a run ID in use, whose stored run would be overwritten."""
+        try:
+            self._service.get_run(self._run_id)
+        except StorageNotFoundError:
+            return
+        raise AdapterError(f"run {self._run_id} is already stored; use a new run_id")
 
     def _call_config(self, config: Mapping[str, Any] | None) -> dict[str, Any]:
         from langchain_core.callbacks import BaseCallbackManager
@@ -393,23 +403,28 @@ class LangChainObservation:
         """End the active run, collecting rather than raising persistence failures."""
         assert self._run is not None
         self._active = False
+        run = self._run.model_copy(
+            update={"metadata": {**self._run.metadata, "observation": self._summary()}}
+        )
+        self._open_steps.clear()
+        self._seen_steps.clear()
+        # The writes are independent: losing one must not cost the other.
         try:
-            run = self._run.model_copy(
-                update={"metadata": {**self._run.metadata, "observation": self._summary()}}
-            )
             if status is RunStatus.COMPLETED:
                 self._run = self._service.complete_run(run)
-                self._record_lifecycle(EventType.RUN_COMPLETED)
             elif status is RunStatus.FAILED:
                 self._run = self._service.fail_run(run)
-                self._record_lifecycle(EventType.RUN_FAILED, error=error)
             else:
                 self._run = self._service.cancel_run(run)
         except Exception as failure:
             self._on_failure(failure)
-        finally:
-            self._open_steps.clear()
-            self._seen_steps.clear()
+        try:
+            if status is RunStatus.COMPLETED:
+                self._record_lifecycle(EventType.RUN_COMPLETED)
+            elif status is RunStatus.FAILED:
+                self._record_lifecycle(EventType.RUN_FAILED, error=error)
+        except Exception as failure:
+            self._on_failure(failure)
 
     def _summary(self) -> dict[str, Any]:
         return {

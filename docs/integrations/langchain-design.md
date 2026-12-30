@@ -107,7 +107,7 @@ The callbacks carry no source time, so `timestamp` is the UTC time at which the 
 | `CancelledError`, or the stream is closed early | `cancelled` | None, as with LangGraph |
 | `observation.close()` while active | `cancelled` | None; the execution itself continues |
 
-A stream starts its run on first iteration. The inner stream is closed before the run is finished, so its closing callbacks are still recorded.
+A stream starts its run on first iteration. The inner stream is closed before the run is finished, so synchronous closing callbacks are still recorded. LangChain may leave the inner generators of an asynchronous sequence to the event loop even after `aclose()`; their callbacks then arrive late and the steps are reported as incomplete.
 
 The observation tracks open steps. At the end, unfinished ones are stored under `AgentRun.metadata["observation"]["incomplete_steps"]`; no synthetic end is fabricated. A callback arriving after the end is not recorded, because it would follow the terminal event: it is counted in `late_event_count` and logged. An end without a start, or a repeated start, is logged and counted in `anomaly_count`.
 
@@ -115,13 +115,15 @@ The observation tracks open steps. At the end, unfinished ones are stored under 
 
 Agent failures and observation failures are kept apart.
 
-- Failing to persist the run or `run_started` raises before the runnable is called.
+- Failing to persist the run or `run_started`, or a `run_id` that is already stored, raises before the runnable is called.
 - Unserializable values do not fail. They become `{"__unserializable__": true, "type": ...}`.
 - A normalization, recorder, or storage failure during execution is logged, collected in `observation.failures`, and counted in the run metadata. The user's execution is not disturbed.
 - If the execution succeeded, `on_observation_error="raise"` (the default) then raises `LangChainObservationError`, which carries `failures` and the execution `result`. `"warn"` only logs.
 - If the execution failed, its own exception is always the one propagated, with a note about observation failures.
 
-There is no retry and no exactly-once guarantee.
+The final run status and the terminal event are written independently. A failure of these last writes cannot be counted in the stored metadata; it is only available from the handle and the raised error.
+
+There is no retry and no exactly-once guarantee. A lost event leaves a gap in the persisted sequence.
 
 ## Differences from the LangGraph adapter
 
