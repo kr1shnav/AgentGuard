@@ -20,8 +20,14 @@ from agentguard.integrations.langchain.normalizer import (
     normalize_callback_event,
 )
 from agentguard.integrations.observation import ObservationSettings, RunObservation
+from agentguard.integrations.persistence import (
+    AnyTracingService,
+    Steps,
+    adrive,
+    check_service,
+    drive,
+)
 from agentguard.integrations.serialization import to_json
-from agentguard.tracing.service import TracingService
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,7 +69,8 @@ class LangChainAdapter:
         }
     )
 
-    def __init__(self, tracing_service: TracingService) -> None:
+    def __init__(self, tracing_service: AnyTracingService) -> None:
+        check_service(tracing_service)
         self._service = tracing_service
         self._settings = _Settings()
         self._closed = False
@@ -128,7 +135,7 @@ class LangChainObservation(RunObservation):
     _settings: _Settings
 
     def __init__(
-        self, service: TracingService, runnable: Any, run_id: UUID, settings: _Settings
+        self, service: AnyTracingService, runnable: Any, run_id: UUID, settings: _Settings
     ) -> None:
         super().__init__(service, run_id, settings, installed_version())
         self._runnable = runnable
@@ -138,33 +145,33 @@ class LangChainObservation(RunObservation):
 
     def invoke(self, input: Any, config: Mapping[str, Any] | None = None, **kwargs: Any) -> Any:
         """Call ``runnable.invoke`` and return its result."""
-        call_config = self._start(config)
+        call_config = drive(self._start(config))
         try:
             result = self._runnable.invoke(input, call_config, **kwargs)
         except BaseException as error:
-            self._finish_error(error)
+            drive(self._finish_error(error))
             raise
-        self._finish_success(result)
+        drive(self._finish_success(result))
         return result
 
     async def ainvoke(
         self, input: Any, config: Mapping[str, Any] | None = None, **kwargs: Any
     ) -> Any:
         """Await ``runnable.ainvoke`` and return its result."""
-        call_config = self._start(config)
+        call_config = await self._astart(self._start(config))
         try:
             result = await self._runnable.ainvoke(input, call_config, **kwargs)
         except BaseException as error:
-            self._finish_error(error)
+            await adrive(self._finish_error(error))
             raise
-        self._finish_success(result)
+        await adrive(self._finish_success(result))
         return result
 
     def stream(
         self, input: Any, config: Mapping[str, Any] | None = None, **kwargs: Any
     ) -> Iterator[Any]:
         """Yield from ``runnable.stream``; the run starts on first iteration."""
-        call_config = self._start(config)
+        call_config = drive(self._start(config))
         try:
             source = self._runnable.stream(input, call_config, **kwargs)
             try:
@@ -176,9 +183,9 @@ class LangChainObservation(RunObservation):
                 if callable(close):
                     close()
         except BaseException as error:
-            self._finish_error(error)
+            drive(self._finish_error(error))
             raise
-        self._finish_success()
+        drive(self._finish_success())
 
     async def astream(
         self, input: Any, config: Mapping[str, Any] | None = None, **kwargs: Any
@@ -188,7 +195,7 @@ class LangChainObservation(RunObservation):
         Close the iterator explicitly, for example with ``contextlib.aclosing``,
         when it may not be exhausted.
         """
-        call_config = self._start(config)
+        call_config = await self._astart(self._start(config))
         try:
             source = self._runnable.astream(input, call_config, **kwargs)
             try:
@@ -199,16 +206,17 @@ class LangChainObservation(RunObservation):
                 if callable(aclose):
                     await aclose()
         except BaseException as error:
-            self._finish_error(error)
+            await adrive(self._finish_error(error))
             raise
-        self._finish_success()
+        await adrive(self._finish_success())
 
-    def _start(self, config: Mapping[str, Any] | None) -> dict[str, Any]:
+    def _start(self, config: Mapping[str, Any] | None) -> Steps[dict[str, Any]]:
         """Begin the run and return the config for the runnable."""
         with self._lock:
             self._check_usable()
-            call_config = self._call_config(config)
-            self._begin()
+        call_config = self._call_config(config)
+        self._reserve()
+        yield from self._begin()
         return call_config
 
     def _call_config(self, config: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -257,7 +265,7 @@ class LangChainObservation(RunObservation):
                 self._anomaly_count += 1
                 problem = "is inconsistent"
             else:
-                self._service.record_event(normalized)
+                self._writer.record_event(normalized)
                 return
         _LOGGER.warning(
             "LangChain %s callback in run %s %s and was not recorded",

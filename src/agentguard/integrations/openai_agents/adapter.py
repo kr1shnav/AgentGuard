@@ -9,7 +9,6 @@ from dataclasses import fields
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from agentguard.core.enums import RunStatus
 from agentguard.core.models import TraceEvent
 from agentguard.integrations.exceptions import AdapterError
 from agentguard.integrations.observation import ObservationSettings, RunObservation
@@ -24,9 +23,15 @@ from agentguard.integrations.openai_agents.normalizer import (
     derive_step_id,
     normalize_agents_event,
 )
+from agentguard.integrations.persistence import (
+    AnyTracingService,
+    Steps,
+    adrive,
+    check_service,
+    drive,
+)
 from agentguard.integrations.protocols import AdapterCapability
 from agentguard.integrations.serialization import to_json
-from agentguard.tracing.service import TracingService
 
 if TYPE_CHECKING:
     from agentguard.integrations.openai_agents.capture import RunCapture
@@ -48,7 +53,8 @@ class OpenAIAgentsAdapter:
         }
     )
 
-    def __init__(self, tracing_service: TracingService) -> None:
+    def __init__(self, tracing_service: AnyTracingService) -> None:
+        check_service(tracing_service)
         self._service = tracing_service
         self._options: dict[str, Any] = {}
         self._closed = False
@@ -119,7 +125,7 @@ class OpenAIAgentsObservation(RunObservation):
     _error_type = OpenAIAgentsObservationError
 
     def __init__(
-        self, service: TracingService, agent: Any, run_id: UUID, settings: ObservationSettings
+        self, service: AnyTracingService, agent: Any, run_id: UUID, settings: ObservationSettings
     ) -> None:
         super().__init__(service, run_id, settings, installed_version())
         self._agent = agent
@@ -131,28 +137,28 @@ class OpenAIAgentsObservation(RunObservation):
         """Await ``Runner.run`` and return its result."""
         from agents import Runner
 
-        capture = self._start(kwargs)
+        capture = await self._astart(self._start(kwargs))
         try:
             with capture.attached():
                 result = await Runner.run(self._agent, input, **kwargs)
         except BaseException as error:
-            self._finish_error(error)
+            await adrive(self._finish_error(error))
             raise
-        self._finish_success(result, **_interruption(result))
+        await adrive(self._finish_success(result, **_interruption(result)))
         return result
 
     def run_sync(self, input: Any, **kwargs: Any) -> Any:
         """Call ``Runner.run_sync`` and return its result."""
         from agents import Runner
 
-        capture = self._start(kwargs)
+        capture = drive(self._start(kwargs))
         try:
             with capture.attached():
                 result = Runner.run_sync(self._agent, input, **kwargs)
         except BaseException as error:
-            self._finish_error(error)
+            drive(self._finish_error(error))
             raise
-        self._finish_success(result, **_interruption(result))
+        drive(self._finish_success(result, **_interruption(result)))
         return result
 
     def run_streamed(self, input: Any, **kwargs: Any) -> ObservedStream:
@@ -163,25 +169,26 @@ class OpenAIAgentsObservation(RunObservation):
         """
         from agents import Runner
 
-        capture = self._start(kwargs)
+        capture = drive(self._start(kwargs))
         try:
             with capture.attached():
                 result = Runner.run_streamed(self._agent, input, **kwargs)
         except BaseException as error:
-            self._finish_error(error)
+            drive(self._finish_error(error))
             raise
         return ObservedStream(self, result)
 
-    def _start(self, kwargs: dict[str, Any]) -> RunCapture:
+    def _start(self, kwargs: dict[str, Any]) -> Steps[RunCapture]:
         """Begin the run and add the observing hooks to the ``Runner`` arguments."""
         from agentguard.integrations.openai_agents.capture import RunCapture
 
         with self._lock:
             self._check_usable()
-            capture = RunCapture(self._on_event, self._on_failure)
-            kwargs["hooks"] = capture.hooks(kwargs.get("hooks"))
-            self._begin()
-            self._capture = capture
+        capture = RunCapture(self._on_event, self._on_failure)
+        kwargs["hooks"] = capture.hooks(kwargs.get("hooks"))
+        self._reserve()
+        self._capture = capture
+        yield from self._begin()
         return capture
 
     def _on_event(self, event: AgentsEvent) -> None:
@@ -195,7 +202,7 @@ class OpenAIAgentsObservation(RunObservation):
                     self._open_steps[event.source_id] = (event.name, event.kind)
                 else:
                     self._open_steps.pop(event.source_id, None)
-                self._service.record_event(normalized)
+                self._writer.record_event(normalized)
                 return
             self._late_event_count += 1
         _LOGGER.warning(
@@ -205,7 +212,7 @@ class OpenAIAgentsObservation(RunObservation):
             self._run_id,
         )
 
-    def _finish_stream(self, result: Any) -> None:
+    def _finish_stream(self, result: Any) -> Steps[None]:
         """End a run whose stream ended without an exception."""
         payload = _interruption(result)
         assert self._capture is not None
@@ -213,10 +220,10 @@ class OpenAIAgentsObservation(RunObservation):
         task = result.run_loop_task
         answered = self._capture.final_output_seen and not (task and task.cancelled())
         if payload or result.final_output is not None or answered:
-            self._finish_success(result, **payload)
+            yield from self._finish_success(result, **payload)
         else:
             # Only a stopped stream ends without an exception or an answer.
-            self._finish_error(asyncio.CancelledError())
+            yield from self._finish_error(asyncio.CancelledError())
 
     def _finish_abandoned(self, result: Any) -> None:
         """End the run when the execution behind an abandoned stream ends."""
@@ -232,21 +239,21 @@ class OpenAIAgentsObservation(RunObservation):
                     if verdict.output.tripwire_triggered:
                         error = InputGuardrailTripwireTriggered(verdict)
             if error is not None:
-                self._finish_error(error)
+                drive(self._finish_error(error))
                 return
             try:
-                self._finish_stream(result)
+                drive(self._finish_stream(result))
             except OpenAIAgentsObservationError:
                 pass  # No caller is left; the failures were logged and kept.
 
         if task is None:
-            self._finish_error(asyncio.CancelledError())
+            drive(self._finish_error(asyncio.CancelledError()))
         elif task.done():
             ended(task)
         else:
             task.add_done_callback(ended)
 
-    def _finish(self, status: RunStatus, **payload: Any) -> None:
+    def _before_finish(self) -> None:
         capture = self._capture
         assert capture is not None
         if capture.processor_lost():
@@ -256,7 +263,6 @@ class OpenAIAgentsObservation(RunObservation):
                 self._run_id,
             )
         capture.detach()
-        super()._finish(status, **payload)
 
     def _incomplete_steps(self) -> list[dict[str, Any]]:
         steps = [
@@ -301,9 +307,9 @@ class ObservedStream:
             self._observation._finish_abandoned(self.result)
             raise
         except BaseException as error:
-            self._observation._finish_error(error)
+            await adrive(self._observation._finish_error(error))
             raise
-        self._observation._finish_stream(self.result)
+        await adrive(self._observation._finish_stream(self.result))
 
 
 def _interruption(result: Any) -> dict[str, Any]:

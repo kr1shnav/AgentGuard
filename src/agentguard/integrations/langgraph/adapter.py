@@ -7,7 +7,7 @@ import importlib
 import importlib.metadata
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -26,8 +26,15 @@ from agentguard.integrations.langgraph.normalizer import (
     normalize_multi_mode_item,
     normalize_stream_item,
 )
+from agentguard.integrations.persistence import (
+    AnyTracingService,
+    Steps,
+    adrive,
+    check_service,
+    create_run_writer,
+    drive,
+)
 from agentguard.integrations.serialization import describe_error
-from agentguard.tracing.service import TracingService
 
 
 class LangGraphAdapter:
@@ -49,7 +56,8 @@ class LangGraphAdapter:
         }
     )
 
-    def __init__(self, tracing_service: TracingService) -> None:
+    def __init__(self, tracing_service: AnyTracingService) -> None:
+        check_service(tracing_service)
         self._service = tracing_service
         self._config: dict[str, Any] = {}
         self._closed = False
@@ -117,20 +125,19 @@ class LangGraphObservation:
     def __init__(
         self,
         adapter: LangGraphAdapter,
-        service: TracingService,
+        service: AnyTracingService,
         graph: Any,
         run_id: UUID,
         config: dict[str, Any],
     ) -> None:
         self._adapter = adapter
-        self._service = service
+        self._writer = create_run_writer(service, run_id)
         self._graph = graph
         self._run_id = run_id
         self._config = config
         self._run: AgentRun | None = None
         self._active = False
         self._closed = False
-        self._terminated = False
         self._started = 0.0
         self._state_lock = threading.RLock()
 
@@ -145,19 +152,19 @@ class LangGraphObservation:
         stream = None
         primary_error: BaseException | None = None
         try:
-            self._begin()
+            drive(self._begin())
             stream = self._stream(input, mode)
             last = None
             for item in stream:
                 if self._closed:
                     break
-                last = self._record_item(item, mode)
-            self._finish_success()
+                last = drive(self._record_item(item, mode))
+            drive(self._finish_success())
             return last
         except BaseException as error:
             primary_error = error
             try:
-                self._finish_failure(error)
+                drive(self._finish_failure(error))
             except BaseException as cleanup_error:
                 raise error from cleanup_error
             raise
@@ -175,26 +182,26 @@ class LangGraphObservation:
         stream = None
         primary_error: BaseException | None = None
         try:
-            self._begin()
+            await adrive(self._begin())
             stream = self._astream(input, mode)
             last = None
             async for item in stream:
                 if self._closed:
                     break
-                last = self._record_item(item, mode)
-            self._finish_success()
+                last = await adrive(self._record_item(item, mode))
+            await adrive(self._finish_success())
             return last
         except asyncio.CancelledError as error:
             primary_error = error
             try:
-                self._finish_cancelled()
+                await adrive(self._finish_cancelled())
             except BaseException as cleanup_error:
                 raise error from cleanup_error
             raise
         except BaseException as error:
             primary_error = error
             try:
-                self._finish_failure(error)
+                await adrive(self._finish_failure(error))
             except BaseException as cleanup_error:
                 raise error from cleanup_error
             raise
@@ -207,18 +214,52 @@ class LangGraphObservation:
                 raise
 
     def close(self) -> None:
+        """Stop observing. An active run is cancelled; its execution continues."""
+        drive(self._close())
+
+    async def aclose(self) -> None:
+        """Close like ``close`` without blocking the event loop."""
+        await adrive(self._close())
+
+    def _close(self) -> Steps[None]:
         with self._state_lock:
             if self._closed:
                 return
             self._closed = True
-            try:
-                if self._active and self._run is not None and self._run.status == RunStatus.RUNNING:
-                    self._run = self._service.cancel_run(self._timed_run())
-                    self._terminated = True
-            finally:
-                self._active = False
+        yield from self._end(self._writer.cancel_run)
 
-    def _begin(self) -> None:
+    def _end(
+        self,
+        finish: Callable[[AgentRun], AgentRun],
+        event_type: EventType | None = None,
+        **payload: Any,
+    ) -> Steps[None]:
+        """Store the final state of an active run, once."""
+        with self._state_lock:
+            run = self._run
+            if not self._active or run is None or run.status != RunStatus.RUNNING:
+                self._active = False
+                return
+            self._active = False
+        try:
+            self._run = finish(self._timed_run())
+            yield from self._require_stored()
+        except BaseException:
+            # The run can still be ended in another way.
+            self._run = run
+            self._active = not self._closed
+            raise
+        if event_type is not None:
+            self._writer.record_event(self._lifecycle_event(event_type, **payload))
+            yield from self._require_stored()
+
+    def _require_stored(self) -> Steps[None]:
+        """Finish the writes made so far, and raise the first failure."""
+        failures = yield from self._writer.settle()
+        if failures:
+            raise failures[0]
+
+    def _begin(self) -> Steps[None]:
         with self._state_lock:
             if self._closed:
                 raise AdapterError("observation is closed")
@@ -234,8 +275,10 @@ class LangGraphObservation:
             self._run = start_run(run)
             self._started = time.perf_counter()
             self._active = True
-        self._service.start_run(self._run)
-        self._service.record_event(self._lifecycle_event(EventType.RUN_STARTED))
+        self._writer.start_run(self._run)
+        yield from self._require_stored()
+        self._writer.record_event(self._lifecycle_event(EventType.RUN_STARTED))
+        yield from self._require_stored()
 
     def _timed_run(self) -> AgentRun:
         """Return the run with its duration measured by a monotonic clock."""
@@ -243,9 +286,11 @@ class LangGraphObservation:
         timing = {"duration_seconds": time.perf_counter() - self._started}
         return self._run.model_copy(update={"metadata": {**self._run.metadata, "timing": timing}})
 
-    def _record_item(self, item: Any, mode: str | list[str]) -> TraceEvent:
+    def _record_item(self, item: Any, mode: str | list[str]) -> Steps[TraceEvent]:
         event = self._adapter.normalize(item, run_id=self._run_id, stream_mode=mode)
-        return self._service.record_event(event)
+        recorded = self._writer.record_event(event)
+        yield from self._require_stored()
+        return recorded
 
     def _stream(self, input: Any, mode: str | list[str]) -> Iterator[Any]:
         kwargs = {"stream_mode": mode}
@@ -259,53 +304,16 @@ class LangGraphObservation:
             kwargs["config"] = self._config["graph_config"]
         return self._graph.astream(input, **kwargs)
 
-    def _finish_success(self) -> None:
-        with self._state_lock:
-            if self._closed:
-                self._active = False
-                return
-            if (
-                not self._terminated
-                and self._run is not None
-                and self._run.status == RunStatus.RUNNING
-            ):
-                self._run = self._service.complete_run(self._timed_run())
-                self._terminated = True
-                self._service.record_event(self._lifecycle_event(EventType.RUN_COMPLETED))
-            self._active = False
+    def _finish_success(self) -> Steps[None]:
+        yield from self._end(self._writer.complete_run, EventType.RUN_COMPLETED)
 
-    def _finish_failure(self, error: BaseException) -> None:
-        with self._state_lock:
-            if self._closed:
-                self._active = False
-                return
-            if (
-                not self._terminated
-                and self._run is not None
-                and self._run.status == RunStatus.RUNNING
-            ):
-                self._run = self._service.fail_run(self._timed_run())
-                self._terminated = True
-                # The message can contain content, which cannot be excluded here.
-                description = describe_error(error, capture_message=False)
-                self._service.record_event(
-                    self._lifecycle_event(EventType.RUN_FAILED, error=description)
-                )
-            self._active = False
+    def _finish_failure(self, error: BaseException) -> Steps[None]:
+        # The message can contain content, which cannot be excluded here.
+        description = describe_error(error, capture_message=False)
+        yield from self._end(self._writer.fail_run, EventType.RUN_FAILED, error=description)
 
-    def _finish_cancelled(self) -> None:
-        with self._state_lock:
-            if self._closed:
-                self._active = False
-                return
-            if (
-                not self._terminated
-                and self._run is not None
-                and self._run.status == RunStatus.RUNNING
-            ):
-                self._run = self._service.cancel_run(self._timed_run())
-                self._terminated = True
-            self._active = False
+    def _finish_cancelled(self) -> Steps[None]:
+        yield from self._end(self._writer.cancel_run)
 
     @staticmethod
     def _close_stream(stream: Any) -> None:
