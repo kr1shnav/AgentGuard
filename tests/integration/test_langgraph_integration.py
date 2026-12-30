@@ -143,3 +143,36 @@ def test_persisted_trace_survives_service_reopen(tmp_path: Path) -> None:
     assert events[-1].event_type == EventType.RUN_COMPLETED
     assert len(events) == 4
     reopened_storage.close()
+
+
+@pytest.mark.parametrize("mode", ["updates", "values", ["updates", "values"]])
+def test_interrupted_graph_completes_and_can_be_resumed(tmp_path: Path, mode) -> None:
+    pytest.importorskip("langgraph")
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.graph import END, START, StateGraph
+    from langgraph.types import Command, interrupt
+
+    class State(TypedDict):
+        value: str
+
+    builder = StateGraph(State)
+    builder.add_node("ask", lambda state: {"value": interrupt({"question": "ok?"})})
+    builder.add_edge(START, "ask")
+    builder.add_edge("ask", END)
+    graph = builder.compile(checkpointer=InMemorySaver())
+    service, storage = service_for(tmp_path / "interrupt.sqlite")
+    adapter = LangGraphAdapter(service)
+    adapter.start(
+        config={"stream_mode": mode, "graph_config": {"configurable": {"thread_id": "1"}}}
+    )
+    first, second = uuid4(), uuid4()
+
+    adapter.observe(graph, run_id=first).consume({"value": ""})
+    adapter.observe(graph, run_id=second).consume(Command(resume="yes"))
+
+    assert service.get_run(first).status is RunStatus.COMPLETED
+    events = service.get_events(first)
+    assert EventType.STEP_COMPLETED not in {event.event_type for event in events}
+    assert "ok?" in str([event.payload for event in events])
+    assert "yes" in str([event.payload for event in service.get_events(second)])
+    storage.close()

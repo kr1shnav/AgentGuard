@@ -21,6 +21,8 @@ SUPPORTED_STREAM_MODES = frozenset(
     {"values", "updates", "messages", "custom", "debug", "checkpoints", "tasks"}
 )
 
+INTERRUPT_KEY = "__interrupt__"
+
 
 def normalize_stream_item(
     mode: str,
@@ -45,7 +47,10 @@ def normalize_stream_item(
 
     if mode == "updates":
         payload = _serializable_payload({"stream_mode": mode, "update": chunk})
-        return _event(run_id, EventType.STEP_COMPLETED, event_timestamp, payload)
+        # An interrupted graph waits for input; no node has completed.
+        interrupted = isinstance(chunk, Mapping) and set(chunk) == {INTERRUPT_KEY}
+        event_type = EventType.CUSTOM if interrupted else EventType.STEP_COMPLETED
+        return _event(run_id, event_type, event_timestamp, payload)
 
     if mode == "messages":
         if not isinstance(chunk, Sequence) or isinstance(chunk, (str, bytes)) or len(chunk) != 2:
@@ -119,6 +124,8 @@ def _to_json_value(value: Any) -> Any:
         return {str(key): _to_json_value(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_to_json_value(item) for item in value]
+    if type(value).__name__ == "Interrupt" and hasattr(value, "value"):
+        return {"value": _to_json_value(value.value), "id": getattr(value, "id", None)}
     model_dump = getattr(value, "model_dump", None)
     if callable(model_dump):
         return _to_json_value(model_dump())
