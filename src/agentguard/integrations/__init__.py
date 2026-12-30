@@ -7,6 +7,7 @@ from agentguard.integrations.capabilities import (
 from agentguard.integrations.exceptions import (
     AdapterError,
     MissingOptionalDependencyError,
+    ObservationError,
     UnsupportedFrameworkVersionError,
 )
 from agentguard.integrations.protocols import Adapter, ObservationHandle
@@ -16,6 +17,7 @@ __all__ = [
     "AdapterCapability",
     "AdapterError",
     "MissingOptionalDependencyError",
+    "ObservationError",
     "ObservationHandle",
     "REQUIRED_CAPABILITIES",
     "UnsupportedFrameworkVersionError",

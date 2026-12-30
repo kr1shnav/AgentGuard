@@ -16,8 +16,8 @@ from uuid import UUID
 import pytest
 from pydantic import BaseModel, Field, SecretBytes, SecretStr
 
-from agentguard.integrations.langchain import serialization
-from agentguard.integrations.langchain.serialization import MAX_DEPTH, to_json
+from agentguard.integrations import serialization
+from agentguard.integrations.serialization import MAX_DEPTH, to_json
 
 SECRET = "sk-very-secret"
 

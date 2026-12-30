@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import fields, is_dataclass
@@ -26,6 +27,15 @@ MAX_NODES = 1_000_000
 _SAFE_INT_BITS = 2_000
 
 _NOT_SCALAR = object()
+
+# Metadata is retained even without content capture, and frameworks copy configuration
+# values such as ``configurable["api_key"]`` into it.
+_CREDENTIAL_KEY = re.compile(
+    r"(?i:(api|access|private|signing|encryption)[-_ ]?key|secret|passw(or)?d|passphrase"
+    r"|authorization|credential|bearer|cookie|connection[-_ ]?string"
+    r"|(^|[-_ ])(token|pwd|jwt|auth)$)|[a-z]Token$"
+)
+_REDACTED = "[redacted]"
 
 
 class _LimitExceeded(Exception):
@@ -56,6 +66,29 @@ def type_name(value: Any) -> str:
         return _clean(type(value).__name__)
     except Exception:
         return "object"
+
+
+def redact(value: Any) -> Any:
+    """Replace values stored under credential-like keys in converted JSON data."""
+    if isinstance(value, dict):
+        return {
+            key: _REDACTED if _CREDENTIAL_KEY.search(key) else redact(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [redact(item) for item in value]
+    return value
+
+
+def describe_error(error: Any, capture_message: bool) -> dict[str, Any]:
+    """Return the type and, if requested, the message of an exception."""
+    result: dict[str, Any] = {"type": type_name(error)}
+    if capture_message and issubclass(type(error), BaseException):
+        try:
+            result["message"] = to_json(str(error))
+        except Exception:
+            result["message"] = unserializable(error)
+    return result
 
 
 class _Serializer:

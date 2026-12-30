@@ -1,5 +1,10 @@
 """Exceptions raised by AgentGuard framework integrations."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
 from agentguard.core.exceptions import AgentGuardError, IntegrationError
 
 
@@ -15,10 +20,25 @@ class MissingOptionalDependencyError(AdapterError):
     """Raised when an adapter's optional framework dependency is unavailable."""
 
 
+class ObservationError(AdapterError):
+    """Raised when an execution succeeded but could not be observed completely.
+
+    ``result`` holds the return value of the execution, so it is not lost. It is
+    ``None`` for streams, whose items were already delivered.
+    """
+
+    def __init__(self, failures: Sequence[Exception], result: Any = None) -> None:
+        kinds = ", ".join(sorted({type(failure).__name__ for failure in failures}))
+        super().__init__(f"{len(failures)} observation failure(s): {kinds}")
+        self.failures = tuple(failures)
+        self.result = result
+
+
 __all__ = [
     "AdapterError",
     "AgentGuardError",
     "IntegrationError",
     "MissingOptionalDependencyError",
+    "ObservationError",
     "UnsupportedFrameworkVersionError",
 ]

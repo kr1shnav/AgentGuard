@@ -7,7 +7,6 @@ TraceRecorder replaces with the accepted per-run sequence.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
@@ -21,7 +20,7 @@ from agentguard.integrations.langchain.events import (
     LangChainCallbackEvent,
 )
 from agentguard.integrations.langchain.exceptions import LangChainNormalizationError
-from agentguard.integrations.langchain.serialization import to_json, type_name, unserializable
+from agentguard.integrations.serialization import describe_error, redact, to_json, type_name
 
 FRAMEWORK = "langchain"
 
@@ -65,14 +64,6 @@ _MODEL_PARAMETERS = {
     "frequency_penalty": "frequency_penalty",
     "presence_penalty": "presence_penalty",
 }
-# Metadata is retained even without capture_io, and frameworks copy configuration
-# values such as ``configurable["api_key"]`` into it.
-_CREDENTIAL_KEY = re.compile(
-    r"(?i:(api|access|private|signing|encryption)[-_ ]?key|secret|passw(or)?d|passphrase"
-    r"|authorization|credential|bearer|cookie|connection[-_ ]?string"
-    r"|(^|[-_ ])(token|pwd|jwt|auth)$)|[a-z]Token$"
-)
-_REDACTED = "[redacted]"
 _USAGE_COUNTS = {
     "input_tokens": "input_tokens",
     "output_tokens": "output_tokens",
@@ -136,7 +127,7 @@ def normalize_callback_event(
     _add_context(payload, event, malformed)
 
     if kind.is_error:
-        payload["error"] = describe_error(event.data, capture_io, malformed)
+        payload["error"] = _error(event.data, capture_io, malformed)
     elif kind is CallbackKind.LLM_END:
         output = _llm_output(payload, event.data, malformed)
         if capture_io:
@@ -212,7 +203,7 @@ def _add_context(
 
     metadata = _mapping(event.metadata, "metadata", malformed)
     if metadata is not None:
-        converted = _redact(to_json(metadata))
+        converted = redact(to_json(metadata))
         if converted:
             payload["metadata"] = converted
 
@@ -229,18 +220,6 @@ def _add_context(
         call_id = to_json(output_id) if _is(output_id, str) else None
     if call_id is not None:
         payload["tool_call_id"] = call_id
-
-
-def _redact(value: Any) -> Any:
-    """Replace values stored under credential-like keys in converted JSON data."""
-    if isinstance(value, dict):
-        return {
-            key: _REDACTED if _CREDENTIAL_KEY.search(key) else _redact(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_redact(item) for item in value]
-    return value
 
 
 def _model(metadata: Any, parameters: Any) -> dict[str, Any]:
@@ -309,16 +288,10 @@ def _usage(source: Any) -> dict[str, Any]:
     return usage
 
 
-def describe_error(error: Any, capture_io: bool, malformed: list[str]) -> dict[str, Any]:
-    result: dict[str, Any] = {"type": type_name(error)}
+def _error(error: Any, capture_io: bool, malformed: list[str]) -> dict[str, Any]:
     if not _is(error, BaseException):
         malformed.append("error")
-    elif capture_io:
-        try:
-            result["message"] = to_json(str(error))
-        except Exception:
-            result["message"] = unserializable(error)
-    return result
+    return describe_error(error, capture_io)
 
 
 def _retry(state: Any, capture_io: bool) -> dict[str, Any]:
@@ -330,7 +303,7 @@ def _retry(state: Any, capture_io: bool) -> dict[str, Any]:
     except Exception:
         error = None
     if _is(error, BaseException):
-        result["error"] = describe_error(error, capture_io, [])
+        result["error"] = describe_error(error, capture_io)
     return result
 
 

@@ -2,19 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import threading
 from collections.abc import AsyncIterator, Iterator, Mapping
-from contextlib import suppress
-from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from dataclasses import dataclass, fields, replace
 from typing import Any
 from uuid import UUID
 
-from agentguard.core.enums import EventType, RunStatus
-from agentguard.core.lifecycle import start_run
-from agentguard.core.models import AgentRun, TraceEvent
+from agentguard.core.models import TraceEvent
 from agentguard.integrations.capabilities import AdapterCapability
 from agentguard.integrations.exceptions import AdapterError
 from agentguard.integrations.langchain.compat import check_optional_dependency, installed_version
@@ -23,35 +17,27 @@ from agentguard.integrations.langchain.exceptions import LangChainObservationErr
 from agentguard.integrations.langchain.normalizer import (
     FRAMEWORK,
     derive_step_id,
-    describe_error,
     normalize_callback_event,
 )
-from agentguard.integrations.langchain.serialization import to_json
-from agentguard.storage.exceptions import StorageNotFoundError
+from agentguard.integrations.observation import ObservationSettings, RunObservation
+from agentguard.integrations.serialization import to_json
 from agentguard.tracing.service import TracingService
 
 _LOGGER = logging.getLogger(__name__)
-_FAILURE_POLICIES = frozenset({"raise", "warn"})
 
 
-@dataclass(frozen=True, slots=True)
-class _Settings:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Settings(ObservationSettings):
     """Validated adapter configuration."""
 
     agent_name: str = FRAMEWORK
     runnable_config: Mapping[str, Any] | None = None
-    capture_io: bool = True
-    on_observation_error: str = "raise"
 
     def __post_init__(self) -> None:
-        if not isinstance(self.agent_name, str) or not self.agent_name.strip():
-            raise AdapterError("agent_name must be a non-empty string")
+        # Slotted dataclasses are recreated, which breaks zero-argument super().
+        ObservationSettings.__post_init__(self)
         if self.runnable_config is not None and not isinstance(self.runnable_config, Mapping):
             raise AdapterError("runnable_config must be a mapping")
-        if not isinstance(self.capture_io, bool):
-            raise AdapterError("capture_io must be a bool")
-        if self.on_observation_error not in _FAILURE_POLICIES:
-            raise AdapterError("on_observation_error must be 'raise' or 'warn'")
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +80,7 @@ class LangChainAdapter:
         and ``on_observation_error`` (``"raise"`` or ``"warn"``).
         """
         values = dict(config or {})
-        unknown = values.keys() - _Settings.__dataclass_fields__.keys()
+        unknown = values.keys() - {field.name for field in fields(_Settings)}
         if unknown:
             raise AdapterError(
                 f"unsupported LangChain adapter options: {sorted(map(str, unknown))}"
@@ -129,7 +115,7 @@ class LangChainAdapter:
         check_optional_dependency()
 
 
-class LangChainObservation:
+class LangChainObservation(RunObservation):
     """Execute one runnable and record its callbacks as one AgentGuard run.
 
     Observation failures never interrupt the runnable. They are available in
@@ -137,52 +123,22 @@ class LangChainObservation:
     ``on_observation_error`` is ``"warn"``.
     """
 
+    _framework = FRAMEWORK
+    _error_type = LangChainObservationError
+    _settings: _Settings
+
     def __init__(
         self, service: TracingService, runnable: Any, run_id: UUID, settings: _Settings
     ) -> None:
-        self._service = service
+        super().__init__(service, run_id, settings, installed_version())
         self._runnable = runnable
-        self._run_id = run_id
-        self._settings = settings
-        self._run: AgentRun | None = None
-        self._active = False
-        self._closed = False
         self._open_steps: dict[UUID, _OpenStep] = {}
         # Includes ended steps, because a child may outlive its parent.
         self._seen_steps: set[UUID] = set()
-        self._failures: list[Exception] = []
-        self._anomaly_count = 0
-        self._late_event_count = 0
-        # Callbacks may arrive from several threads; also orders them against the end.
-        self._lock = threading.RLock()
-
-    @property
-    def active(self) -> bool:
-        """Return whether the execution is being recorded."""
-        with self._lock:
-            return self._active
-
-    @property
-    def failures(self) -> tuple[Exception, ...]:
-        """Return the failures to normalize, record, or persist observations."""
-        with self._lock:
-            return tuple(self._failures)
-
-    @property
-    def anomaly_count(self) -> int:
-        """Return how many inconsistent callbacks were not recorded."""
-        with self._lock:
-            return self._anomaly_count
-
-    @property
-    def late_event_count(self) -> int:
-        """Return how many callbacks arrived after the run had ended."""
-        with self._lock:
-            return self._late_event_count
 
     def invoke(self, input: Any, config: Mapping[str, Any] | None = None, **kwargs: Any) -> Any:
         """Call ``runnable.invoke`` and return its result."""
-        call_config = self._begin(config)
+        call_config = self._start(config)
         try:
             result = self._runnable.invoke(input, call_config, **kwargs)
         except BaseException as error:
@@ -195,7 +151,7 @@ class LangChainObservation:
         self, input: Any, config: Mapping[str, Any] | None = None, **kwargs: Any
     ) -> Any:
         """Await ``runnable.ainvoke`` and return its result."""
-        call_config = self._begin(config)
+        call_config = self._start(config)
         try:
             result = await self._runnable.ainvoke(input, call_config, **kwargs)
         except BaseException as error:
@@ -208,7 +164,7 @@ class LangChainObservation:
         self, input: Any, config: Mapping[str, Any] | None = None, **kwargs: Any
     ) -> Iterator[Any]:
         """Yield from ``runnable.stream``; the run starts on first iteration."""
-        call_config = self._begin(config)
+        call_config = self._start(config)
         try:
             source = self._runnable.stream(input, call_config, **kwargs)
             try:
@@ -232,7 +188,7 @@ class LangChainObservation:
         Close the iterator explicitly, for example with ``contextlib.aclosing``,
         when it may not be exhausted.
         """
-        call_config = self._begin(config)
+        call_config = self._start(config)
         try:
             source = self._runnable.astream(input, call_config, **kwargs)
             try:
@@ -247,53 +203,13 @@ class LangChainObservation:
             raise
         self._finish_success()
 
-    def close(self) -> None:
-        """Stop observing. An active run is cancelled; its execution continues."""
+    def _start(self, config: Mapping[str, Any] | None) -> dict[str, Any]:
+        """Begin the run and return the config for the runnable."""
         with self._lock:
-            self._closed = True
-            if self._active:
-                self._finish(RunStatus.CANCELLED)
-                self._raise_failures()
-
-    def _begin(self, config: Mapping[str, Any] | None) -> dict[str, Any]:
-        """Persist the started run and return the config for the runnable."""
-        with self._lock:
-            if self._closed:
-                raise AdapterError("observation is closed")
-            if self._run is not None:
-                raise AdapterError("an observation handle cannot be reused")
+            self._check_usable()
             call_config = self._call_config(config)
-            run = start_run(
-                AgentRun(
-                    id=self._run_id,
-                    agent_name=self._settings.agent_name,
-                    metadata={
-                        "framework": FRAMEWORK,
-                        "framework_version": installed_version(),
-                    },
-                )
-            )
-            self._reject_stored_run()
-            self._run = run
-            self._service.start_run(run)
-            try:
-                self._record_lifecycle(EventType.RUN_STARTED)
-            except BaseException as error:
-                try:
-                    self._run = self._service.fail_run(run)
-                except Exception as cleanup_error:
-                    raise error from cleanup_error
-                raise
-            self._active = True
+            self._begin()
         return call_config
-
-    def _reject_stored_run(self) -> None:
-        """Refuse a run ID in use, whose stored run would be overwritten."""
-        try:
-            self._service.get_run(self._run_id)
-        except StorageNotFoundError:
-            return
-        raise AdapterError(f"run {self._run_id} is already stored; use a new run_id")
 
     def _call_config(self, config: Mapping[str, Any] | None) -> dict[str, Any]:
         from langchain_core.callbacks import BaseCallbackManager
@@ -375,86 +291,18 @@ class LangChainObservation:
         """Close the step ended by ``event``; return whether it was still open."""
         return not event.kind.is_terminal or (self._open_steps.pop(event.run_id, None) is not None)
 
-    def _on_failure(self, error: Exception) -> None:
-        with self._lock:
-            self._failures.append(error)
-        # Only the type is logged: storage errors can contain captured content.
-        _LOGGER.warning("failed to observe run %s: %s", self._run_id, type(error).__name__)
-
-    def _finish_success(self, result: Any = None) -> None:
-        with self._lock:
-            if not self._active:
-                return
-            self._finish(RunStatus.COMPLETED)
-        self._raise_failures(result)
-
-    def _finish_error(self, error: BaseException) -> None:
-        description = describe_error(error, self._settings.capture_io, [])
-        with self._lock:
-            if self._active:
-                cancelled = isinstance(error, (asyncio.CancelledError, GeneratorExit))
-                self._finish(RunStatus.CANCELLED if cancelled else RunStatus.FAILED, description)
-            count = len(self._failures)
-        if count:
-            with suppress(Exception):
-                error.add_note(f"AgentGuard: {count} observation failure(s) in run {self._run_id}")
-
-    def _finish(self, status: RunStatus, error: dict[str, Any] | None = None) -> None:
-        """End the active run, collecting rather than raising persistence failures."""
-        assert self._run is not None
-        self._active = False
-        run = self._run.model_copy(
-            update={"metadata": {**self._run.metadata, "observation": self._summary()}}
-        )
+    def _incomplete_steps(self) -> list[dict[str, Any]]:
+        steps = [
+            {
+                "step_id": str(derive_step_id(self._run_id, source_id)),
+                "name": to_json(step.name),
+                "step_kind": to_json(step.component),
+            }
+            for source_id, step in self._open_steps.items()
+        ]
         self._open_steps.clear()
         self._seen_steps.clear()
-        # The writes are independent: losing one must not cost the other.
-        try:
-            if status is RunStatus.COMPLETED:
-                self._run = self._service.complete_run(run)
-            elif status is RunStatus.FAILED:
-                self._run = self._service.fail_run(run)
-            else:
-                self._run = self._service.cancel_run(run)
-        except Exception as failure:
-            self._on_failure(failure)
-        try:
-            if status is RunStatus.COMPLETED:
-                self._record_lifecycle(EventType.RUN_COMPLETED)
-            elif status is RunStatus.FAILED:
-                self._record_lifecycle(EventType.RUN_FAILED, error=error)
-        except Exception as failure:
-            self._on_failure(failure)
-
-    def _summary(self) -> dict[str, Any]:
-        return {
-            "failure_count": len(self._failures),
-            "anomaly_count": self._anomaly_count,
-            "incomplete_steps": [
-                {
-                    "step_id": str(derive_step_id(self._run_id, source_id)),
-                    "name": to_json(step.name),
-                    "step_kind": to_json(step.component),
-                }
-                for source_id, step in self._open_steps.items()
-            ],
-        }
-
-    def _raise_failures(self, result: Any = None) -> None:
-        failures = self.failures
-        if failures and self._settings.on_observation_error == "raise":
-            raise LangChainObservationError(failures, result) from failures[0]
-
-    def _record_lifecycle(self, event_type: EventType, **payload: Any) -> None:
-        self._service.record_event(
-            TraceEvent(
-                run_id=self._run_id,
-                sequence=0,
-                event_type=event_type,
-                timestamp=datetime.now(timezone.utc),
-                payload={"framework": FRAMEWORK, **payload},
-            )
-        )
+        return steps
 
 
 __all__ = ["LangChainAdapter", "LangChainObservation"]
