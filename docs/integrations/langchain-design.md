@@ -87,6 +87,9 @@ error           type, and message (message omitted when capture_io is False)
 tags, metadata  LangChain values, when present
 model, usage    selected model parameters and token counts, when present
 tool_call_id    when LangChain supplies one
+handled         true when a tool error was consumed by handle_tool_error
+data            custom event or agent action content (omitted when capture_io is False)
+retry           attempt number and error of an on_retry callback
 malformed       names of callback fields that had an unexpected type, when any
 ```
 
