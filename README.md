@@ -64,6 +64,7 @@ Delivery is not exactly-once: events that are still waiting are lost if the proc
 - [Exporting traces](docs/export.md)
 - [Asynchronous persistence](docs/async-persistence.md)
 - [Reliability](docs/reliability.md): failures, retries, recovery, and shutdown
+- [Performance](docs/performance.md) of persistence, with benchmarks
 - [Architecture](docs/architecture.md), and that of [observability](docs/observability-architecture.md) and [asynchronous storage](docs/async-storage-architecture.md)
 - [Tracing and storage](docs/tracing-storage-overview.md)
 - [Product specification](docs/specification.md)

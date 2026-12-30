@@ -1,6 +1,6 @@
 # Async Storage Architecture
 
-Status: design reference for asynchronous persistence.
+Status: implemented. See the guides on [use](async-persistence.md), [reliability](reliability.md), and [performance](performance.md).
 
 ## Problem
 
@@ -41,7 +41,7 @@ SQLite has no asynchronous interface. `aiosqlite` also runs the standard `sqlite
 | `aiosqlite` with groups built on top | 119 | 1137 |
 | Worker thread with groups | 124 | 1036 |
 
-The disk was noisy, so differences below a factor of two mean nothing. The gain comes from the groups, not from the driver, and a single producer that awaits each event gains no throughput from any variant. `aiosqlite` also leaves a transaction open if it is cancelled between two statements, and an unclosed connection prevents the interpreter from exiting.
+The numbers are from a prototype; those of the implementation are in [Performance](performance.md). The disk was noisy, so differences below a factor of two mean nothing. The gain comes from the groups, not from the driver, and a single producer that awaits each event gains no throughput from any variant. `aiosqlite` also leaves a transaction open if it is cancelled between two statements, and an unclosed connection prevents the interpreter from exiting.
 
 A driver for a server database such as PostgreSQL is genuinely asynchronous. It can implement `AsyncStorageBackend` directly, without a worker thread. The protocol therefore does not mention threads, and the core has no dependency on a driver.
 
@@ -102,7 +102,7 @@ A callback of a returned future runs in the worker. Submitting from there never 
 ## Cancellation
 
 - Cancelling `await storage.save_event(event)` withdraws the job if it has not started. If it has, the job completes. The event is stored completely or not at all, but a cancelled caller cannot tell which.
-- Cancelling `await service.record_event(event)` does not withdraw it. The recorder has already assigned the sequence, and withdrawing would leave a gap. The write continues, and a failure is reported by `AsyncTracingService.flush()`.
+- Cancelling `await service.record_event(event)` does not withdraw it. The recorder has already assigned the sequence, and withdrawing would leave a gap. The write continues, unless its event loop ends, and a failure is reported by `AsyncTracingService.flush()`.
 
 ## Tracing
 
@@ -132,7 +132,7 @@ If writes failed although the process survived, for example because the database
 ## Alternatives not chosen
 
 - **`asyncio.to_thread` for each call**: uses the shared pool of the application, has no order between calls, and commits each event separately.
-- **A queue with a flush interval**: adds latency when idle and a value to tune, without larger groups under load.
+- **A queue with a flush interval**: adds latency and a value to tune, without a gain in the [measurements](performance.md#why-there-is-no-flush-interval).
 - **A second connection for reads**: would let long reads run beside writes, but a read could miss writes submitted before it. Long histories are read in batches instead.
 - **Several writer connections**: SQLite allows one writer at a time.
 - **Switching databases to WAL**: makes commits cheaper, but changes the file for all of its users. It remains the decision of the user.

@@ -13,7 +13,7 @@ Use it if your agents run in an event loop and one of these is true:
 
 The synchronous `TracingService` and `SQLiteStorageBackend` are enough for scripts, tests, synchronous programs, and an event loop that runs one agent and nothing else. They remain supported, and are simpler: when a write returns, it is stored.
 
-A single run that awaits each event gets no shared transactions, because there is never a second write waiting.
+A single run that awaits each event gets no shared transactions, because there is never a second write waiting. See [Performance](performance.md) for measurements.
 
 Nothing has to be installed. The asynchronous backend uses the `sqlite3` module and SQLAlchemy, like the synchronous one. The database file is the same too.
 
@@ -148,7 +148,7 @@ asyncio.run(main())
 ()
 ```
 
-The defaults are a starting point. Raise `capacity` if short bursts block, and remember that a full queue is also what is lost if the process is killed.
+The defaults are explained in [Performance](performance.md#default-settings). Raise `capacity` if short bursts block, and remember that a full queue is also what is lost if the process is killed.
 
 An in-memory database, from `StorageConfig.in_memory()`, belongs to one backend and is gone when it is closed.
 
