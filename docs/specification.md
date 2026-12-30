@@ -21,7 +21,8 @@ AgentGuard is in early development. Observing and inspecting agent executions is
 | Agent execution tracing | Implemented: ordered events, and [traces and spans](tracing.md) derived from them |
 | Tool-call monitoring | Implemented, as far as [the framework reports tool calls](tracing.md#what-each-integration-records) |
 | Optional framework integrations | Implemented for [LangGraph](integrations/langgraph.md), [LangChain](integrations/langchain.md), and the [OpenAI Agents SDK](integrations/openai-agents.md) |
-| Local persistence | Implemented with SQLite |
+| Local persistence | Implemented with SQLite, synchronous and [asynchronous](async-persistence.md) |
+| Handling of storage failures | Implemented for asynchronous persistence: [bounded retries, and recovery](reliability.md) in the same process. Delivery is not exactly-once |
 | Failure diagnostics | Implemented: [location, recovery, and category](tracing.md#failures) of failures |
 | Metrics and cost estimation | Implemented: [timing, tokens, and cost](metrics.md), the last from prices that the user supplies |
 | Querying and export | Implemented: [filters, sorting, and pages](querying.md), and [JSON and JSON Lines](export.md) |
@@ -47,7 +48,7 @@ An adapter observes a framework and normalizes what it reports into events. The 
 | `agentguard.core` | Domain models and lifecycle rules |
 | `agentguard.integrations` | Adapters, and the contract they share |
 | `agentguard.tracing` | Dispatching, ordering, and recording events |
-| `agentguard.storage` | The storage protocol, run queries, and the SQLite backend |
+| `agentguard.storage` | The storage protocols, run queries, and the synchronous and asynchronous SQLite backends |
 | `agentguard.observability` | Traces, failures, metrics, cost estimates, and export |
 | `agentguard.cli` | Commands for stored runs |
 
@@ -61,8 +62,8 @@ These boundaries apply:
 
 The MVP will not introduce PostgreSQL, Redis, Celery, microservices, or unnecessary abstraction layers.
 
-Details are in the documents on the [overall architecture](architecture.md), [adapters](integrations/adapter-architecture.md), [storage](storage-architecture.md), and [observability](observability-architecture.md).
+Details are in the documents on the [overall architecture](architecture.md), [adapters](integrations/adapter-architecture.md), [storage](storage-architecture.md), [asynchronous storage](async-storage-architecture.md), and [observability](observability-architecture.md).
 
 ## History
 
-The first step established the package and documentation structure only. Tracing and SQLite storage followed, then the integrations for LangGraph, LangChain, and the OpenAI Agents SDK, and after them observability.
+The first step established the package and documentation structure only. Tracing and SQLite storage followed, then the integrations for LangGraph, LangChain, and the OpenAI Agents SDK, and after them observability and asynchronous persistence.

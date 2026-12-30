@@ -7,7 +7,7 @@ AgentGuard is an integration-first framework for tracing, testing, and evaluatin
 AgentGuard is in early development. Available now:
 
 - Execution tracing with ordered run, step, model, and tool events
-- Local trace storage in SQLite
+- Local trace storage in SQLite, synchronous or [asynchronous](docs/async-persistence.md)
 - [Traces](docs/tracing.md) derived from the events: a tree of agents, model calls, tools, and other steps, with durations and located failures
 - [Metrics](docs/metrics.md): timing, token usage, and cost estimates from prices that you supply
 - [Queries](docs/querying.md) for stored runs, and [export](docs/export.md) as JSON and JSON Lines
@@ -50,13 +50,21 @@ uv run agentguard show-trace RUN_ID
 
 The CLI reads `~/.agentguard/agentguard.sqlite` by default. Set `AGENTGUARD_DATABASE_URL`, or pass `--database-url PATH` before the command, to use another database.
 
+## Asynchronous applications
+
+`AsyncTracingService` and `create_async_storage_backend` store traces without blocking the event loop. They need no additional packages, use the same database file, and work with all three integrations. Writes are repeated for a limited time while the database is locked.
+
+Delivery is not exactly-once: events that are still waiting are lost if the process is killed. See [Asynchronous persistence](docs/async-persistence.md) and [Reliability](docs/reliability.md).
+
 ## Documentation
 
 - [Traces, spans, and failures](docs/tracing.md)
 - [Metrics and cost](docs/metrics.md)
 - [Finding runs](docs/querying.md)
 - [Exporting traces](docs/export.md)
-- [Architecture](docs/architecture.md), and that of [observability](docs/observability-architecture.md)
+- [Asynchronous persistence](docs/async-persistence.md)
+- [Reliability](docs/reliability.md): failures, retries, recovery, and shutdown
+- [Architecture](docs/architecture.md), and that of [observability](docs/observability-architecture.md) and [asynchronous storage](docs/async-storage-architecture.md)
 - [Tracing and storage](docs/tracing-storage-overview.md)
 - [Product specification](docs/specification.md)
 - [Contributing](CONTRIBUTING.md)

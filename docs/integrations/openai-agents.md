@@ -88,6 +88,8 @@ asyncio.run(main())
 ['Paris', 'Rome', 'Madrid']
 ```
 
+This example uses the synchronous storage, which blocks the event loop during each write. To avoid that, pass an [`AsyncTracingService`](../async-persistence.md#openai-agents-sdk) to the adapter. `run_streamed()` then still [blocks at its start](../async-persistence.md#which-methods-block).
+
 ## Streaming
 
 `run_streamed()` returns an `ObservedStream`. Iterate its `stream_events()`; the SDK's own `RunResultStreaming` is available as `result`. The run ends when the iteration does. To stop early, call `result.cancel()` and keep iterating until the stream ends.
@@ -533,9 +535,9 @@ To keep content out of both, set both, or remove the exporter and set `capture_i
 
 **Storage and memory**
 
-- SQLite writes happen inside hooks and trace processors and block the event loop. If another connection holds the write lock, each write waits for up to about five seconds, then fails.
+- With a `TracingService`, SQLite writes happen inside hooks and trace processors and block the event loop. If another connection holds the write lock, each write waits for up to about five seconds, then fails. Use an `AsyncTracingService` to avoid both; see [Asynchronous Persistence](../async-persistence.md#openai-agents-sdk).
 - `TraceRecorder` keeps all events in memory and the adapter does not remove them. In a long-lived process, call `recorder.clear_run(run_id)` after each run; stored events are not affected.
-- There is no retry and no exactly-once guarantee. A lost write leaves a gap in the sequence.
+- There is no exactly-once guarantee. A lost write leaves a gap in the sequence. Only [asynchronous persistence](../reliability.md) repeats writes and can recover lost events.
 
 **Trace content**
 

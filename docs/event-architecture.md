@@ -87,7 +87,7 @@ Concurrent event production must enter the recorder through a concurrency-safe a
 3. Unsupported or unmappable signals are handled explicitly. They may be omitted when they are irrelevant, or retained as `custom` with an `unsupported` marker and source metadata. They must not corrupt run lifecycle state or fail a run solely because an unrelated event is unknown.
 4. The mapper validates that the resulting envelope has a run identifier, non-negative sequence input where applicable, non-empty event type, timezone-aware timestamp, and mapping-compatible payload. The recorder remains the authority for final sequence assignment.
 5. The dispatcher routes the normalized event without framework-specific branching or persistence policy.
-6. The tracing service asks the recorder to accept the event and assign sequence, then persists that exact returned `TraceEvent` through `StorageBackend`.
+6. The tracing service asks the recorder to accept the event and assign sequence, then persists that exact returned `TraceEvent` through `StorageBackend`, or through `AsyncStorageBackend` if it is an `AsyncTracingService`.
 
 The adapter captures and translates observations; it does not own core execution lifecycle logic, persistence, assertions, or regression behavior. Lifecycle validity remains in the core domain and lifecycle services.
 
@@ -125,7 +125,7 @@ Core remains framework-independent. No direct LangGraph dependency, database imp
 
 ## Async and concurrency considerations
 
-The normalized contract must work for both synchronous and asynchronous framework execution. Adapters may use callbacks, async iterators, or public event streams, but they converge on the same mapper and dispatcher contract. The recorder's sequence allocation and append operation require a lock, serialized queue, or equivalent concurrency-safe mechanism appropriate to the eventual implementation. Backpressure and cancellation must not silently reorder accepted events. If an event cannot be accepted, the failure should be surfaced with its run and source context.
+The normalized contract must work for both synchronous and asynchronous framework execution. Adapters may use callbacks, async iterators, or public event streams, but they converge on the same mapper and dispatcher contract. The recorder's sequence allocation and append operation require a lock, serialized queue, or equivalent concurrency-safe mechanism appropriate to the eventual implementation. Backpressure and cancellation must not silently reorder accepted events. With [asynchronous persistence](async-persistence.md), events are stored in the order of acceptance, a full queue delays or refuses an event but never drops it silently, and cancelling a caller does not withdraw an event that the recorder accepted. If an event cannot be accepted, the failure should be surfaced with its run and source context.
 
 The original timestamp is never replaced by recorder time. If recorder timing is later needed for diagnostics, it should be introduced as separate metadata or a future model decision rather than changing the meaning of `timestamp`.
 

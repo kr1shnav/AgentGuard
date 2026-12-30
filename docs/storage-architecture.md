@@ -4,7 +4,7 @@
 
 Storage is the durable boundary for AgentGuard execution history. It persists validated AgentGuard domain data produced by the core and `TraceRecorder`, then makes that history available to the CLI, dashboard, tests, and future reporting features. Storage is not responsible for observing frameworks, normalizing events, assigning recorder sequence numbers, or enforcing execution lifecycle transitions.
 
-This document defines the persistent storage architecture and the boundary implemented by the initial SQLite backend. That backend also implements [run queries](querying.md) and reading events in batches. Additional backends and migrations remain future work.
+This document defines the persistent storage architecture and the boundary implemented by the initial SQLite backend. That backend also implements [run queries](querying.md) and reading events in batches. A second one, `AsyncSQLiteStorageBackend`, uses the same database [without blocking an event loop](async-persistence.md). Additional backends and migrations remain future work.
 
 ```mermaid
 flowchart LR
@@ -44,7 +44,7 @@ The storage layer does not own:
 - Recorder ordering; `TraceRecorder` assigns per-run sequence numbers and creates in-memory history.
 - Presentation, formatting, dashboard state, or CLI-specific filtering policy.
 
-The initial persistence path should save the `AgentRun` and its associated records after domain validation, and append normalized events as they are accepted. A later implementation may batch writes, but batching must not alter event identity or recorder acceptance order.
+The initial persistence path should save the `AgentRun` and its associated records after domain validation, and append normalized events as they are accepted. An implementation may batch writes, as the asynchronous backend does, but batching must not alter event identity or recorder acceptance order.
 
 ## Architectural boundaries
 
@@ -81,6 +81,10 @@ Essential operations:
 
 `SQLiteStorageBackend` implements both on the existing columns and JSON values. When it opens a database, it creates two indexes, on the start time of runs and on the run IDs of failed events, if that is possible without waiting. A read-only database, or one being written to, is used without them. Tables and columns are unchanged, so earlier versions can still use the database. The semantics and measurements are in [Finding runs](querying.md).
 
+### Asynchronous protocols
+
+`AsyncStorageBackend` has the operations of `StorageBackend` as coroutines, and `save_events`, `flush`, and `close`. `AsyncQueryableStorage` and `WriteBehindStorage` are its optional extensions. `StorageBackend` is unchanged. The [design](async-storage-architecture.md#interfaces) and a [guide for own backends](async-persistence.md#writing-your-own-backend) are in separate documents.
+
 Retention policies should be implemented behind this small interface. A generic query language, unit-of-work framework, or repository hierarchy is not required for the initial backend.
 
 ## Data ownership and relationships
@@ -111,7 +115,7 @@ For an initial SQLite backend:
 4. Commit only after all rows and relationship checks for that operation succeed.
 5. Roll back the complete operation on failure and surface a storage error with the run/event context.
 
-An event accepted by the recorder but rejected by storage must remain observable as a storage failure; it must not be silently discarded or assigned a new sequence. Retry behavior belongs to a later integration policy and must be idempotent by event identity where retries are introduced. Storage I/O must have synchronous and asynchronous usage paths that do not block an active event loop: async agent capture should use an async-compatible storage call or an explicitly managed execution boundary, not perform unbounded synchronous database work inside a coroutine.
+An event accepted by the recorder but rejected by storage must remain observable as a storage failure; it must not be silently discarded or assigned a new sequence. Retries must be idempotent by event identity. The asynchronous backend [repeats](reliability.md#retries) only a transaction that was rolled back; the synchronous one does not retry. Storage I/O has a synchronous and an asynchronous path. An application that must not block its event loop uses the asynchronous one.
 
 Snapshot reads should return newly materialized domain objects or immutable/read-only results, not mutable references to a storage session or internal cache. A complete trace read should be coherent with its transaction isolation level: it must not combine a run from one state with events from an incompatible partial write.
 
@@ -132,7 +136,7 @@ The storage schema should be versioned independently from application releases a
 
 Validation errors should be raised before a write reaches the backend. Backend connectivity, constraint, serialization, transaction, and migration failures should be translated into narrowly scoped storage errors while retaining the original exception as its cause and including the relevant run or event ID. A missing run should be distinguishable from a backend outage. Deletes and clears should report their transaction outcome and must not leave relationships partially removed.
 
-The existing `TraceNotFoundError` is appropriate for a domain-level request for a trace with no known history. Storage-specific errors should be added only when the persistent implementation needs them; this architecture does not modify the current exception hierarchy.
+The existing `TraceNotFoundError` is appropriate for a domain-level request for a trace with no known history. Storage-specific errors are subclasses of `StorageError`. `TransientStorageError` marks a failure that may not occur again, because the database was busy or locked; see [Reliability](reliability.md#failures).
 
 ## Backend comparison
 
@@ -153,7 +157,7 @@ SQLite is not a claim that it is the final deployment backend. The interface mus
 
 The centralized `StorageConfig` model provides the SQLite location without coupling callers to a backend constructor. Configuration resolution uses an explicit `database_url` or path first, then `AGENTGUARD_DATABASE_URL`, and finally the default path `~/.agentguard/agentguard.sqlite`. Unsupported URL schemes and malformed SQLite URLs are rejected during configuration; there is no silent fallback after an invalid value.
 
-`StorageConfig.in_memory()` is the explicit in-memory option for tests and development. The `create_storage_backend` factory accepts a `StorageConfig` and returns an independently managed `SQLiteStorageBackend`; it does not own global engines, sessions, or `TracingService` state. Callers remain responsible for closing the returned backend or using its context manager. The CLI uses the same configuration. PostgreSQL is not supported.
+`StorageConfig.in_memory()` is the explicit in-memory option for tests and development. The `create_storage_backend` factory accepts a `StorageConfig` and returns an independently managed `SQLiteStorageBackend`; it does not own global engines, sessions, or `TracingService` state. Callers remain responsible for closing the returned backend or using its context manager. `create_async_storage_backend` does the same for `AsyncSQLiteStorageBackend`. The CLI uses the same configuration. PostgreSQL is not supported.
 
 ## Future extension strategy
 

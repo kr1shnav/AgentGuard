@@ -90,9 +90,15 @@ The base package stays lightweight. Each implemented adapter has its own extra: 
 
 ## Reliability and errors
 
-Framework execution errors are agent failures and normalize to failed events. Missing packages and unsupported versions are setup errors. Malformed source events are normalization errors with framework/source/execution context and must not become valid lifecycle events. Dispatcher failures are instrumentation failures; existing dispatcher aggregation is surfaced. Tracing/storage failures are instrumentation failures: current `TracingService` propagates after recorder acceptance, with no retry, renumbering, or exactly-once guarantee.
+Framework execution errors are agent failures and normalize to failed events. Missing packages and unsupported versions are setup errors. Malformed source events are normalization errors with framework/source/execution context and must not become valid lifecycle events. Dispatcher failures are instrumentation failures; existing dispatcher aggregation is surfaced. Tracing/storage failures are instrumentation failures: `TracingService` propagates them after recorder acceptance, without a retry. `AsyncTracingService` collects those of submitted events, after the storage has repeated [transient failures](../reliability.md#retries). Neither renumbers events or guarantees exactly-once delivery.
 
 The future default should fail fast for lifecycle events when trace integrity is required, with explicit best-effort mode for applications that prefer execution to continue. Best-effort mode records diagnostics and may mark a trace incomplete; it cannot claim durable delivery.
+
+## Synchronous and asynchronous services
+
+An adapter accepts a `TracingService` or an `AsyncTracingService`. Frameworks call many callbacks synchronously, so an adapter cannot await each event. With the asynchronous service it submits events, and waits at two points: before the framework is called, until the start of the run is stored, and before the result is returned, until all events and the final state are stored. The LangGraph adapter reads a stream itself, and waits after each item.
+
+`agentguard.integrations.persistence` contains this for all adapters. An adapter writes its steps once, as a generator that yields where it has to wait. Its asynchronous methods await there, and its synchronous ones block. No lock may be held at these points. `check_service` refuses an asynchronous service whose storage does not implement `WriteBehindStorage`. Which methods block is listed in the [guide](../async-persistence.md#which-methods-block).
 
 ## Testing strategy
 

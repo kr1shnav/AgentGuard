@@ -98,6 +98,8 @@ asyncio.run(main())
 [0, 2, 4]
 ```
 
+This example uses the synchronous storage, which blocks the event loop during each write. To avoid that, pass an [`AsyncTracingService`](../async-persistence.md#langchain) to the adapter.
+
 ## Streaming
 
 The run starts when the first chunk is requested and ends when the stream is exhausted or closed. Use `aclosing` (or `closing` for `stream`) if you may stop early; otherwise the run stays `running` until the iterator is closed.
@@ -372,9 +374,9 @@ Metadata values are replaced with `"[redacted]"` when their key looks like a cre
 
 **Storage and memory**
 
-- SQLite writes happen inside the callbacks and block the event loop. If another connection holds the write lock, each write waits for up to about five seconds, then fails.
+- With a `TracingService`, SQLite writes happen inside the callbacks and block the event loop. If another connection holds the write lock, each write waits for up to about five seconds, then fails. Use an `AsyncTracingService` to avoid both; see [Asynchronous Persistence](../async-persistence.md#langchain).
 - `TraceRecorder` keeps all events in memory and the adapter does not remove them. In a long-lived process, call `recorder.clear_run(run_id)` after each run; stored events are not affected.
-- There is no retry and no exactly-once guarantee. A lost write leaves a gap in the sequence.
+- There is no exactly-once guarantee. A lost write leaves a gap in the sequence. Only [asynchronous persistence](../reliability.md) repeats writes and can recover lost events.
 
 **Trace content**
 
@@ -398,6 +400,6 @@ Metadata values are replaced with `"[redacted]"` when their key looks like a cre
 | `AdapterError`: handle cannot be reused, or run is already stored | Call `observe()` again with a new `uuid4()` |
 | `AdapterError`: `run_id` must be a UUID | Pass a `uuid.UUID`, not a string |
 | `LangChainObservationError` | Your call succeeded; use `error.result` and inspect `error.failures` |
-| Storage failures under load | Another process may hold the SQLite write lock; use a separate database per process |
+| Storage failures under load | Another process may hold the SQLite write lock; use a separate database per process, or [asynchronous persistence](../reliability.md#retries), which repeats writes |
 | Steps missing | Look for a raw thread, and for "was not recorded" warnings from the `agentguard` loggers |
 | Run stays `running` | A stream was not exhausted or closed, the process stopped, or the final write failed |

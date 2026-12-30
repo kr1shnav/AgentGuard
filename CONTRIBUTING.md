@@ -33,7 +33,7 @@ git diff --check
 
 - Add or update tests for implemented behaviour, and a regression test for a fixed defect.
 - Tests must not need API keys or call paid services. Use fake or scripted models.
-- Examples in the integration and observability guides are executed by tests. Update both together.
+- Examples in the integration, observability, asynchronous persistence, and reliability guides are executed by tests. The tables of options are compared with the code. Update both together.
 - If you change run queries or indexes, compare the results of `uv run python scripts/benchmark_observability.py`.
 
 ## Architecture boundaries
@@ -41,7 +41,8 @@ git diff --check
 - Keep the core independent of optional integrations. Framework imports belong in the package of the adapter only, and its dependency in an optional extra.
 - Adapters use public framework interfaces and must not change the results of an agent. New ones follow the [adapter architecture](docs/integrations/adapter-architecture.md).
 - Events are the stored record. Derive spans, metrics, and failures from them in `agentguard.observability` instead of storing them; see the [observability architecture](docs/observability-architecture.md).
-- Keep `StorageBackend` stable, because other backends may implement it. Optional capabilities have their own protocol, such as `QueryableStorage`.
+- Keep `StorageBackend` and `AsyncStorageBackend` stable, because other backends may implement them. Optional capabilities have their own protocol, such as `QueryableStorage` and `WriteBehindStorage`.
+- Do not block the event loop in asynchronous methods. Adapters wait for the storage through `agentguard.integrations.persistence` only; see the [adapter architecture](docs/integrations/adapter-architecture.md#synchronous-and-asynchronous-services).
 - Report unknown values as unknown, not as zero, and do not add model prices to the code.
 - With content capture disabled, inputs, outputs, and error messages must not reach the database.
 - Do not add infrastructure dependencies outside the documented scope.

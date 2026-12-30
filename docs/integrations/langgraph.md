@@ -95,7 +95,9 @@ await observation.aconsume({"value": 1})
 storage.close()
 ```
 
-No background thread or queue is introduced. Events are forwarded as each stream item is consumed.
+Events are forwarded as each stream item is consumed. The adapter itself introduces no background thread or queue.
+
+The synchronous storage of this example blocks the event loop during each write. To avoid that, pass an [`AsyncTracingService`](../async-persistence.md#langgraph) to the adapter. It then awaits the storage of each item.
 
 ## Supported stream modes
 
@@ -115,11 +117,11 @@ Each supported mode is normalized and forwarded through `TracingService`; `Trace
 
 `run_id` is mandatory. The adapter never fabricates an execution identifier. Before consuming the first item it persists a running `AgentRun` and records `run_started`. Normal exhaustion completes the run and records `run_completed`; a graph or normalization exception fails the run, records `run_failed`, and re-raises the original exception. The event has the type of the exception and its [category](../tracing.md#error-categories) if the class is known, but not the message. The measured duration of the run is stored in `metadata["timing"]`. A graph that stops at an `interrupt()` completes the run. One observation handle cannot be reused.
 
-Closing an observation is idempotent. A closed handle cannot be consumed. If a running handle is closed, the AgentRun is cancelled and no synthetic terminal trace event is emitted. Async cancellation propagates `asyncio.CancelledError`, cancels the AgentRun, marks the handle inactive, and closes the async stream when it exposes `aclose()`. Terminal processing is guarded so completion/failure is not emitted twice.
+Closing an observation is idempotent. In an event loop, use `await observation.aclose()` instead of `close()`, which can block. A closed handle cannot be consumed. If a running handle is closed, the AgentRun is cancelled and no synthetic terminal trace event is emitted. Async cancellation propagates `asyncio.CancelledError`, cancels the AgentRun, marks the handle inactive, and closes the async stream when it exposes `aclose()`. Terminal processing is guarded so completion/failure is not emitted twice.
 
-Instrumentation failures from normalization, `TracingService`, or storage are not swallowed and can interrupt consumption. If failure cleanup itself fails, the original graph/instrumentation exception remains the propagated error. The adapter does not retry, isolate, or renumber tracing writes.
+Instrumentation failures from normalization, `TracingService`, or storage are not swallowed and can interrupt consumption. If failure cleanup itself fails, the original graph/instrumentation exception remains the propagated error. The adapter does not retry, isolate, or renumber tracing writes. The storage of an `AsyncTracingService` [repeats](../reliability.md#retries) writes while the database is locked.
 
-Use the normal `TracingService` with `SQLiteStorageBackend` to persist the resulting run and events. The adapter does not write storage directly and does not alter recorder or service sequencing behavior.
+Use a `TracingService` with `SQLiteStorageBackend`, or an `AsyncTracingService` with `AsyncSQLiteStorageBackend`, to persist the resulting run and events. The adapter does not write storage directly and does not alter recorder or service sequencing behavior.
 
 ## Limitations
 

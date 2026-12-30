@@ -2,7 +2,7 @@
 
 ## Purpose
 
-AgentGuard captures framework-neutral execution events, assigns deterministic per-run sequence numbers, and persists execution history for later inspection. The current implementation is intentionally small: the framework-independent adapter contracts and the LangGraph, LangChain, and OpenAI Agents SDK adapters are implemented, while additional framework adapters remain planned. The dispatcher, recorder, tracing service, SQLite backend, storage configuration, and inspection CLI are implemented.
+AgentGuard captures framework-neutral execution events, assigns deterministic per-run sequence numbers, and persists execution history for later inspection. The current implementation is intentionally small: the framework-independent adapter contracts and the LangGraph, LangChain, and OpenAI Agents SDK adapters are implemented, while additional framework adapters remain planned. The dispatcher, recorder, synchronous and asynchronous tracing services and SQLite backends, storage configuration, and inspection CLI are implemented.
 
 ## Component architecture
 
@@ -19,7 +19,7 @@ flowchart TD
     H --> C[CLI inspection commands]
 ```
 
-The core domain models, lifecycle functions, recorder, dispatcher, and storage protocol do not depend on a framework. `TracingService` is the application boundary that coordinates in-memory acceptance and durable persistence. `SQLiteStorageBackend` is selected through the storage factory and is not required by the recorder or dispatcher.
+The core domain models, lifecycle functions, recorder, dispatcher, and storage protocol do not depend on a framework. `TracingService` is the application boundary that coordinates in-memory acceptance and durable persistence. `SQLiteStorageBackend` is selected through the storage factory and is not required by the recorder or dispatcher. `AsyncTracingService` and `AsyncSQLiteStorageBackend` take the same places in an [asynchronous application](async-persistence.md).
 
 ## Implemented and planned scope
 
@@ -36,13 +36,14 @@ The core domain models, lifecycle functions, recorder, dispatcher, and storage p
 | [Spans, failures](tracing.md), and [metrics](metrics.md) derived from events | Implemented |
 | [Run queries](querying.md) and batched reading of events | Implemented |
 | [Export](export.md) as JSON and JSON Lines | Implemented |
+| [Asynchronous persistence](async-persistence.md): storage protocols, SQLite backend, and tracing service | Implemented |
+| [Bounded retries and recovery of a run](reliability.md) within the process | Implemented for asynchronous persistence |
 | LangGraph adapter and framework-specific event normalizer | Implemented for verified LangGraph 0.6.11 |
 | [LangChain adapter](integrations/langchain.md) and event normalizer | Implemented for `langchain-core>=1.7.5,<2.0` |
 | [OpenAI Agents SDK adapter](integrations/openai-agents.md) and event normalizer | Implemented for `openai-agents>=0.28,<0.31` |
 | Additional framework adapters and mappers | Planned |
 | PostgreSQL or other server backend | Planned |
-| Async storage protocol | Planned |
-| Durable retry, reconciliation, and exactly-once semantics | Planned; not promised by the current design |
+| Journal that survives the process, and exactly-once semantics | Not implemented; see [what can be lost](reliability.md#what-can-be-lost) |
 | Dashboard and retention | Planned |
 
 ## Run lifecycle
@@ -70,7 +71,9 @@ normalized TraceEvent
 
 `TraceRecorder` is the only component that assigns event sequences. It allocates the next sequence per run under its concurrency lock and returns a validated replacement event. The service persists that exact replacement; storage never renumbers or reorders it. SQLite returns events ordered by their stored sequence.
 
-The recorder accepts an event before the storage write. If persistence fails, the exception is surfaced and the in-memory recorder may contain an event that is not durable. The service does not silently retry, re-record, renumber, or claim exactly-once delivery. Duplicate IDs and `(run_id, sequence)` conflicts are reported by storage and require an explicit future recovery policy.
+The recorder accepts an event before the storage write. If persistence fails, the exception is surfaced and the in-memory recorder may contain an event that is not durable. Neither service re-records, renumbers, or claims exactly-once delivery. Duplicate IDs and `(run_id, sequence)` conflicts are reported by storage.
+
+The asynchronous backend repeats a write while the database is locked, a limited number of times. `AsyncTracingService.recover_run()` stores the recorded events of a run that are missing in the database. `TracingService` does neither. See [Reliability](reliability.md).
 
 ## Configuration and database behavior
 
@@ -80,7 +83,7 @@ The recorder accepts an event before the storage write. If persistence fails, th
 2. `AGENTGUARD_DATABASE_URL` when the configuration is initialized.
 3. The default file `~/.agentguard/agentguard.sqlite`.
 
-`StorageConfig.in_memory()` provides an explicit isolated SQLite in-memory configuration. Unsupported schemes, malformed SQLite URLs, and blank values are rejected rather than replaced with another database. `create_storage_backend()` constructs a per-instance `SQLiteStorageBackend`; callers own its lifecycle and must close it when finished. The CLI creates and closes a backend for each invocation using the same configuration rules.
+`StorageConfig.in_memory()` provides an explicit isolated SQLite in-memory configuration. Unsupported schemes, malformed SQLite URLs, and blank values are rejected rather than replaced with another database. `create_storage_backend()` constructs a per-instance `SQLiteStorageBackend`; callers own its lifecycle and must close it when finished. `create_async_storage_backend()` does the same for `AsyncSQLiteStorageBackend`. The CLI creates and closes a backend for each invocation using the same configuration rules.
 
 The current SQLite schema persists runs and events, enforces the event-to-run relationship, preserves UUIDs, timestamps, payloads, event types, and recorder sequences, and uses transactional writes. It is suitable for local SDK and CLI use; it is not the final shared or high-concurrency deployment backend.
 
@@ -101,12 +104,11 @@ The same commands can use `AGENTGUARD_DATABASE_URL`. Empty databases and empty t
 ## Current limitations
 
 - LangGraph, LangChain, and OpenAI Agents SDK adapters are available; integrations for other frameworks are not included yet.
-- The current storage protocol and SQLite backend are synchronous.
 - The recorder and storage write are separate operations; a process crash or storage failure can create temporary divergence.
-- There is no automatic retry, reconciliation API, outbox, or exactly-once guarantee.
+- There is no outbox and no exactly-once guarantee. Automatic retries and recovery exist for asynchronous persistence only, and recovery needs the process that recorded the events.
 - SQLite persists runs and events only. Spans and figures are derived when a run is read, so queries cannot filter by them.
 - The CLI is an inspection surface, not a dashboard or execution controller.
 
 ## Future extension points
 
-Future work can add adapters using public framework APIs, an idempotent/reconciliation policy, an async storage boundary, batched or journaled persistence, PostgreSQL, migrations, an OpenTelemetry export, and dashboard views. These extensions should preserve the current boundaries: recorder sequence ownership, framework-independent domain models, protocol-based storage, explicit resource lifecycle, and no private framework API or monkey-patching in core.
+Future work can add adapters using public framework APIs, PostgreSQL, migrations, an OpenTelemetry export, and dashboard views. These extensions should preserve the current boundaries: recorder sequence ownership, framework-independent domain models, protocol-based storage, explicit resource lifecycle, and no private framework API or monkey-patching in core.

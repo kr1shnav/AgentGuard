@@ -4,6 +4,8 @@
 
 This document defines how AgentGuard tracing and durable storage work together. The orchestration layer described here is implemented by `TracingService`; the document records its contract and consistency boundaries without changing the existing dispatcher, recorder, storage protocol, SQLite backend, domain models, or lifecycle functions.
 
+`AsyncTracingService` follows the same contract with coroutines. Where it differs, this document says so; see also [Asynchronous Persistence](async-persistence.md) and [Reliability](reliability.md).
+
 The current components are intentionally separate:
 
 - `EventDispatcher` routes a received `TraceEvent` to registered handlers in registration order. It supports synchronous dispatch and asynchronous dispatch, but does not transform events.
@@ -109,7 +111,7 @@ If run persistence fails, the coordinator reports the `StorageError` and must no
 
 If storage fails after the recorder accepts an event, the in-memory trace contains an event that may not be durable. The failure must be surfaced; the coordinator must not silently drop the event, renumber it, or call `record()` again automatically. A retry, if later offered, must retry the same `recorded_event` object/ID and sequence. Re-recording the original input would create a new sequence and is not a valid retry.
 
-The current SQLite backend rejects duplicate event IDs and conflicting `(run_id, sequence)` pairs. A retry therefore needs an explicit policy: inspect whether the original write committed, then either treat an identical stored event as already complete or report the conflict. The initial design does not add automatic retries or idempotency semantics that the backend does not currently guarantee.
+The current SQLite backend rejects duplicate event IDs and conflicting `(run_id, sequence)` pairs. A retry therefore needs an explicit policy: inspect whether the original write committed, then either treat an identical stored event as already complete or report the conflict. `TracingService` does not retry. `AsyncTracingService.recover_run()` implements this policy: it compares the recorded events with the stored ones, stores those which are missing, and reports conflicts. The asynchronous backend also [repeats a write](reliability.md#retries) that failed because the database was locked. Such a write was rolled back, so its outcome is known.
 
 ### Run completion and failure
 
@@ -126,7 +128,7 @@ For a live process, the recorder is authoritative for events accepted into the c
 - Use recorder snapshots for low-latency live inspection.
 - Use `StorageBackend.get_trace` for durable history and cross-process reads.
 - After a successful `save_event`, the persisted event is expected to match the recorder-returned event by ID and sequence.
-- When they differ because of a write failure or process interruption, report the divergence and use an explicit recovery/reconciliation operation later; do not silently choose one source.
+- When they differ because of a write failure or process interruption, report the divergence and use an explicit recovery operation, such as `AsyncTracingService.recover_run()`; do not silently choose one source.
 
 ## Failure and consistency semantics
 
@@ -144,7 +146,7 @@ Concurrent producers may dispatch events concurrently. The recorder lock seriali
 
 ### Process crashes
 
-There is an unavoidable crash window between recorder acceptance and the storage commit. A crash in that window can lose the in-memory event. The architecture does not promise exactly-once delivery or crash durability for an event until `save_event` succeeds. Future recovery may use source IDs in payload, persisted checkpoints, or an outbox, but none is implemented here.
+There is an unavoidable crash window between recorder acceptance and the storage commit. A crash in that window can lose the in-memory event. The architecture does not promise exactly-once delivery or crash durability for an event until `save_event` succeeds. Events that were submitted to `AsyncTracingService` without waiting are in this window until they are committed. There is no outbox; the [reasons](async-storage-architecture.md#durability) are in the design of asynchronous persistence.
 
 ### Partial run persistence
 
@@ -152,7 +154,7 @@ A run must be saved before its events because the current backend enforces the e
 
 ### Async execution
 
-The current `StorageBackend` and `SQLiteStorageBackend` are synchronous. An async adapter may use the dispatcher’s async API, but it must not perform unbounded blocking storage work directly on an active event loop. A future async orchestration boundary or explicitly managed executor may be added when required. That is an execution concern, not a reason to add an async method to the current protocol now.
+`StorageBackend`, `SQLiteStorageBackend`, and `TracingService` are synchronous, and block an event loop from which they are called. `AsyncStorageBackend`, `AsyncSQLiteStorageBackend`, and `AsyncTracingService` do not. They are separate types, so the synchronous protocol is unchanged. All bundled adapters accept both services.
 
 ## TracingService API
 
@@ -178,7 +180,8 @@ Behavior:
 - `record_event` records first, persists the returned sequenced event, and returns that event only after both operations succeed.
 - Lifecycle methods apply the existing core lifecycle function, persist the replacement run, and return the replacement. They must not reimplement transition rules.
 - `get_live_trace` reads from `TraceRecorder`; `get_trace`, `get_events`, and `get_run` read from `StorageBackend`.
-- A future `reconcile_event(recorded_event)` may retry or inspect a known recorded event, but should not be part of the initial API until duplicate/idempotency policy is defined.
+
+`AsyncTracingService` has the same methods as coroutines, except for `get_live_trace`. It adds `submit_run`, `submit_event`, `flush`, `settle`, `settle_blocking`, and `recover_run`.
 
 Existing APIs remain unchanged: `EventDispatcher.dispatch`/`dispatch_async`, all `TraceRecorder` methods, all `StorageBackend` methods, `SQLiteStorageBackend.close`, and core lifecycle functions retain their current responsibilities and signatures.
 
@@ -199,6 +202,6 @@ The existing dispatcher, recorder, and SQLite backend tests remain responsible f
 
 ## Future extension points
 
-Future work may add an explicitly idempotent storage operation, a reconciliation API, an async storage backend, batched trace persistence, or an outbox/journal when durability requirements justify it. PostgreSQL can implement the same `StorageBackend` contract. Run queries are part of the storage boundary, and [export](export.md) and other [derived views](observability-architecture.md) read through it. Retention and dashboard reads should do the same.
+PostgreSQL can implement the `StorageBackend` or the `AsyncStorageBackend` contract. Run queries are part of the storage boundary, and [export](export.md) and other [derived views](observability-architecture.md) read through it. Retention and dashboard reads should do the same.
 
 None of these extensions should move sequence assignment into storage, make the recorder import SQLAlchemy, or require framework-specific objects in the core.
