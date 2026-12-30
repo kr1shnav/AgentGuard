@@ -73,7 +73,7 @@ def render_metrics(metrics: RunMetrics) -> Iterator[str]:
     ]
     yield f"Reported cost: {', '.join(reported) or 'unavailable'}"
     yield ""
-    yield f"Model calls: {_operation(metrics.llm)}"
+    yield f"Model calls: {_operation(metrics.llm) if metrics.llm.calls else 'none recorded'}"
     for model in metrics.models:
         name = model.name or "unknown model"
         name = f"{model.provider}/{name}" if model.provider else name
@@ -138,7 +138,7 @@ def _duration(duration: Duration | None) -> str:
 
 def _tokens(tokens: TokenTotals) -> str:
     if not tokens.calls:
-        return "no model calls"
+        return "no billable model calls recorded"
     counts = [
         f"{count} {name}"
         for name, count in (
@@ -164,7 +164,7 @@ def _estimate(cost: EstimatedCost) -> str:
     if cost.currency is None:
         return "unavailable (no pricing given)"
     if cost.amount is None:
-        return f"unavailable ({reasons})"
+        return f"unavailable ({reasons or 'no model calls recorded'})"
     text = f"{format_amount(cost.amount)} {cost.currency}"
     if not cost.complete:
         text += f" (incomplete: {cost.estimated_calls} of {cost.billable_calls} calls; {reasons})"

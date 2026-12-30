@@ -145,11 +145,14 @@ def test_unusable_pricing(invoke, tmp_path, content) -> None:
         assert "pricing file" in " ".join(result.stderr.split())
 
 
-def test_empty_run(invoke, tmp_path) -> None:
+def test_empty_run(invoke, pricing, tmp_path) -> None:
     recording = Recording(RunStatus.COMPLETED)
     with SQLiteStorageBackend(tmp_path / "runs.sqlite") as storage:
         storage.save_run(recording.run)
     run_id = recording.run.id
     assert "Spans (0), events (0):" in invoke("inspect-run", run_id=run_id).stdout
-    assert "Model tokens: no model calls" in invoke("metrics", run_id=run_id).stdout
+    text = invoke("metrics", "--pricing", pricing, run_id=run_id).stdout
+    assert "Model tokens: no billable model calls recorded" in text
+    assert "Estimated cost: unavailable (no model calls recorded)" in text
+    assert "Model calls: none recorded" in text
     assert invoke("export", run_id=run_id).exit_code == 0

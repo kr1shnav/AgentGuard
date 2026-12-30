@@ -269,9 +269,12 @@ def test_cost_without_pricing_is_unavailable() -> None:
     assert cost.estimated.unavailable == {CostUnavailable.NO_PRICING: 1}
 
 
-def test_cost_of_a_run_without_model_calls_is_zero() -> None:
-    estimated = compute_metrics(trace(), PRICING).cost.estimated
+def test_cost_is_zero_only_if_all_recorded_calls_were_free() -> None:
+    estimated = compute_metrics(trace(span(cached=True)), PRICING).cost.estimated
     assert (estimated.amount, estimated.complete, estimated.billable_calls) == (0, True, 0)
+    # LangGraph updates, for example, do not show whether a node called a model.
+    estimated = compute_metrics(trace(span(kind=SpanKind.STEP)), PRICING).cost.estimated
+    assert (estimated.amount, estimated.complete, estimated.billable_calls) == (None, False, 0)
 
 
 def test_estimated_cost_states_its_coverage() -> None:

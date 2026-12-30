@@ -89,7 +89,9 @@ class EstimatedCost(_Frozen):
 
     ``amount`` covers ``estimated_calls`` only and is ``None`` if there is no
     estimate; ``unavailable`` counts the other calls by reason. ``complete``
-    means that pricing was given and every billable call has an estimate.
+    means that pricing was given and every billable call has an estimate. Without
+    any recorded model call the cost is unknown rather than zero, because not
+    every integration can observe model calls.
     """
 
     amount: Amount | None = None
@@ -198,7 +200,9 @@ def _model_metrics(
         provider=key[0],
         name=key[1],
         tokens=_tokens(billable),
-        estimated_cost=_estimate([estimates[span.id] for span in billable], pricing),
+        estimated_cost=_estimate(
+            [estimates[span.id] for span in billable], pricing, has_calls=True
+        ),
         **_operation(calls),
     )
 
@@ -243,7 +247,9 @@ def _run_cost(
     for cost in costs:
         by_currency.setdefault(cost.currency, []).append(cost.amount)
     return RunCost(
-        estimated=_estimate(estimates, pricing),
+        estimated=_estimate(
+            estimates, pricing, has_calls=any(s.kind is SpanKind.LLM for s in trace.spans)
+        ),
         pricing=info,
         reported={currency: sum_amounts(values) for currency, values in by_currency.items()},
         reported_spans=len(costs),
@@ -265,15 +271,17 @@ def _reported_costs(trace: RunTrace) -> list[ReportedCost]:
     return costs
 
 
-def _estimate(estimates: Sequence[CostEstimate], pricing: PricingTable | None) -> EstimatedCost:
+def _estimate(
+    estimates: Sequence[CostEstimate], pricing: PricingTable | None, *, has_calls: bool
+) -> EstimatedCost:
     amounts = [estimate.amount for estimate in estimates if estimate.amount is not None]
-    known = pricing is not None and (bool(amounts) or not estimates)
+    known = pricing is not None and has_calls and (bool(amounts) or not estimates)
     return EstimatedCost(
         amount=sum_amounts(amounts) if known else None,
         currency=pricing.currency if pricing else None,
         billable_calls=len(estimates),
         estimated_calls=len(amounts),
-        complete=pricing is not None and len(amounts) == len(estimates),
+        complete=known and len(amounts) == len(estimates),
         unavailable=Counter(e.unavailable for e in estimates if e.unavailable is not None),
         assumptions=tuple(sorted({item for e in estimates for item in e.assumptions})),
     )
