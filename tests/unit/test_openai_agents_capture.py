@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -10,6 +10,7 @@ agents = pytest.importorskip("agents")
 from agents import (  # noqa: E402
     Agent,
     AgentHooks,
+    ComputerTool,
     GuardrailFunctionOutput,
     InputGuardrailTripwireTriggered,
     ModelSettings,
@@ -35,6 +36,7 @@ from agents.testing import (  # noqa: E402
 from agents.tracing import get_trace_processors, set_trace_processors  # noqa: E402
 from agents.usage import Usage  # noqa: E402
 
+import agentguard.integrations.openai_agents.capture as capture_module  # noqa: E402
 from agentguard.integrations.openai_agents.capture import RunCapture  # noqa: E402
 from agentguard.integrations.openai_agents.events import (  # noqa: E402
     MISSING,
@@ -654,3 +656,37 @@ def test_work_outliving_its_parent_keeps_the_parent() -> None:
     observed = asyncio.run(main())
     tool = observed.one(StepKind.TOOL, Phase.STARTED)
     assert observed.one(StepKind.CUSTOM, Phase.STARTED).parent_source_id == tool.source_id
+
+
+def test_memory_for_ended_spans_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(capture_module, "_MAX_ENDED_SPANS", 3)
+
+    @function_tool
+    def many() -> str:
+        for number in range(10):
+            with custom_span(f"span {number}"):
+                pass
+        return "ok"
+
+    observed = observe(make_agent("a", [call("many", "{}")], say(), tools=[many]))
+    assert len(observed.of(StepKind.CUSTOM, Phase.COMPLETED)) == 10
+    assert len(observed.capture._ended) == 3
+    assert observed.capture._nodes == {}
+
+
+def test_screenshot_of_a_computer_tool_is_not_stored() -> None:
+    screenshot = "aGVsbG8gc2NyZWVu"
+    observed = Observed()
+    hooks, agent = observed.capture.hooks(), make_agent("a", say())
+    tool = ComputerTool(computer=lambda **_: None)
+
+    async def use() -> None:
+        await hooks.on_tool_start(None, agent, tool)
+        await hooks.on_tool_end(None, agent, tool, screenshot)
+
+    asyncio.run(use())
+    assert observed.failures == []
+    end = observed.one(StepKind.TOOL, Phase.COMPLETED)
+    stored = normalize_agents_event(end, run_id=uuid4())
+    assert stored.payload["output"]["__omitted__"] == "binary"
+    assert screenshot not in stored.model_dump_json()
