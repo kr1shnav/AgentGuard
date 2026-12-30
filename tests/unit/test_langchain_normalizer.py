@@ -383,3 +383,30 @@ def test_normalization_does_not_import_langchain() -> None:
     )
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert result.stdout.strip() == "[]", result.stderr
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["api_key", "OPENAI_API_KEY", "apiKey", "password", "client_secret", "Authorization"]
+    + ["access_token", "accessToken", "token", "aws_credentials", "private-key"],
+)
+def test_credentials_in_metadata_are_redacted(key) -> None:
+    event = LangChainCallbackEvent(
+        kind=CallbackKind.CHAIN_START,
+        run_id=uuid4(),
+        timestamp=datetime.now(timezone.utc),
+        metadata={key: "s3cret", "nested": [{key: {"value": "s3cret"}}], "tenant": "a"},
+    )
+    metadata = normalize_callback_event(event, run_id=uuid4()).payload["metadata"]
+    assert metadata == {key: "[redacted]", "nested": [{key: "[redacted]"}], "tenant": "a"}
+
+
+@pytest.mark.parametrize("key", ["ls_max_tokens", "tokenizer", "total_tokens", "thread_id"])
+def test_ordinary_metadata_is_not_redacted(key) -> None:
+    event = LangChainCallbackEvent(
+        kind=CallbackKind.CHAIN_START,
+        run_id=uuid4(),
+        timestamp=datetime.now(timezone.utc),
+        metadata={key: 1},
+    )
+    assert normalize_callback_event(event, run_id=uuid4()).payload["metadata"] == {key: 1}

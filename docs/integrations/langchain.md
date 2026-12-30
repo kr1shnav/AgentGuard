@@ -358,7 +358,7 @@ Prompts, model responses, tool arguments, results, and error messages are stored
 - names, tags, metadata, model parameters, token usage, tool call IDs, and exception types;
 - `configurable` values which the framework copies into metadata. `langchain-core` copies `model` and `checkpoint_ns`. For a compiled graph, LangGraph 0.6.11 copies every top-level string and number, **including keys such as `api_key`**; LangGraph 1.3.6 copied only `thread_id` in our check.
 
-Do not put secrets in tags, metadata, or `configurable`. Component constructor arguments are not stored. The adapter does not redact or encrypt, so protect the database file.
+Metadata values are replaced with `"[redacted]"` when their key looks like a credential, such as `api_key`, `password`, `client_secret`, or `access_token`. This recognizes key names only, so still avoid putting secrets in tags, metadata, or `configurable`. Inputs, outputs, and error messages are not redacted. Component constructor arguments are not stored. Nothing is encrypted, so protect the database file.
 
 ## Known limitations
 

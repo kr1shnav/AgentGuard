@@ -94,7 +94,7 @@ retry           attempt number and error of an on_retry callback
 malformed       names of callback fields that had an unexpected type, when any
 ```
 
-Only an allow-list of invocation parameters is retained and the `serialized` constructor data is reduced to a name, so credentials held by a component are not copied. Prompts, tool arguments, outputs, and metadata can still contain sensitive data; `capture_io=False` omits content.
+Only an allow-list of invocation parameters is retained and the `serialized` constructor data is reduced to a name, so credentials held by a component are not copied. Metadata values under credential-like keys are redacted, because LangGraph copies `configurable` values, including an `api_key`, into metadata. Prompts, tool arguments, outputs, and other metadata can still contain sensitive data; `capture_io=False` omits content.
 
 The callbacks carry no source time, so `timestamp` is the UTC time at which the handler received the callback.
 

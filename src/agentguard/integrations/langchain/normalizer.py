@@ -7,6 +7,7 @@ TraceRecorder replaces with the accepted per-run sequence.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
@@ -64,6 +65,14 @@ _MODEL_PARAMETERS = {
     "frequency_penalty": "frequency_penalty",
     "presence_penalty": "presence_penalty",
 }
+# Metadata is retained even without capture_io, and frameworks copy configuration
+# values such as ``configurable["api_key"]`` into it.
+_CREDENTIAL_KEY = re.compile(
+    r"api[-_ ]?key|secret|passw(or)?d|authorization|credential|bearer|private[-_ ]?key"
+    r"|(^|[-_ ])token$|(access|auth|refresh|session|bearer)token",
+    re.IGNORECASE,
+)
+_REDACTED = "[redacted]"
 _USAGE_COUNTS = {
     "input_tokens": "input_tokens",
     "output_tokens": "output_tokens",
@@ -91,6 +100,7 @@ def normalize_callback_event(
     Invalid identity raises ``LangChainNormalizationError``. Other fields of an
     unexpected type are named in ``payload["malformed"]``. When ``capture_io``
     is false, inputs, outputs, custom data, and error messages are omitted.
+    Metadata values under credential-like keys are always redacted.
     When ``parent_observed`` is false, the parent belongs to no step of this
     run and is retained only as ``source.parent_execution_id``.
     """
@@ -202,7 +212,7 @@ def _add_context(
 
     metadata = _mapping(event.metadata, "metadata", malformed)
     if metadata is not None:
-        converted = to_json(metadata)
+        converted = _redact(to_json(metadata))
         if converted:
             payload["metadata"] = converted
 
@@ -219,6 +229,18 @@ def _add_context(
         call_id = to_json(output_id) if _is(output_id, str) else None
     if call_id is not None:
         payload["tool_call_id"] = call_id
+
+
+def _redact(value: Any) -> Any:
+    """Replace values stored under credential-like keys in converted JSON data."""
+    if isinstance(value, dict):
+        return {
+            key: _REDACTED if _CREDENTIAL_KEY.search(key) else _redact(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact(item) for item in value]
+    return value
 
 
 def _model(metadata: Any, parameters: Any) -> dict[str, Any]:

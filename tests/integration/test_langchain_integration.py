@@ -543,3 +543,18 @@ def test_streamed_chains_record_their_input_when_they_end(traces, capture_io) ->
     inputs = {event.payload["name"]: event.payload.get("input") for event in ended}
     expected = {"RunnableSequence": 3, "first": 3, "second": 4}
     assert inputs == (expected if capture_io else dict.fromkeys(expected))
+
+
+def test_api_key_configured_for_a_graph_is_not_stored(traces) -> None:
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("noop", lambda state: {})
+    builder.add_edge(START, "noop")
+    builder.add_edge("noop", END)
+    handle, run_id = traces.observe(builder.compile(), capture_io=False)
+    handle.invoke({"messages": []}, {"configurable": {"api_key": "s3cret", "thread_id": "t1"}})
+
+    stored = "".join(event.model_dump_json() for event in traces.events(run_id))
+    assert "s3cret" not in stored
+    assert "t1" in stored
