@@ -9,7 +9,7 @@ AgentGuard is in early development. Available now:
 - Execution tracing with ordered run, step, model, and tool events
 - Local trace storage in SQLite
 - A CLI for inspecting stored runs and traces
-- Optional LangChain and LangGraph integrations
+- Optional LangChain, LangGraph, and OpenAI Agents SDK integrations
 
 Test definitions, behaviour assertions, evaluation, regression comparison, and the dashboard are planned and not implemented yet.
 
@@ -21,13 +21,14 @@ Integrations are optional and record agent executions through the same tracing a
 | --- | --- | --- | --- |
 | LangChain | `agentguard[langchain]` | `langchain-core>=1.7.5,<2.0` | [LangChain](docs/integrations/langchain.md) |
 | LangGraph | `agentguard[langgraph]` | `0.6.11` | [LangGraph](docs/integrations/langgraph.md) |
+| OpenAI Agents SDK | `agentguard[openai-agents]` | `openai-agents>=0.28,<0.31` | [OpenAI Agents SDK](docs/integrations/openai-agents.md) |
 
 ## Installation
 
 AgentGuard requires Python 3.11 or later and uses [uv](https://docs.astral.sh/uv/). In a checkout of this repository, install it with the integrations you need:
 
 ```shell
-uv sync --extra langchain --extra langgraph
+uv sync --extra langchain --extra langgraph --extra openai-agents
 ```
 
 ## Inspecting traces

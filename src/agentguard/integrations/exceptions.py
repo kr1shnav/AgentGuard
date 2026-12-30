@@ -23,8 +23,8 @@ class MissingOptionalDependencyError(AdapterError):
 class ObservationError(AdapterError):
     """Raised when an execution succeeded but could not be observed completely.
 
-    ``result`` holds the return value of the execution, so it is not lost. It is
-    ``None`` for streams, whose items were already delivered.
+    ``result`` holds the return value of the execution, so it is not lost. It
+    may be ``None`` for streams, whose items were already delivered.
     """
 
     def __init__(self, failures: Sequence[Exception], result: Any = None) -> None:

@@ -137,7 +137,7 @@ A resumed run is a new `Runner` call and needs a new observation.
 | --- | --- |
 | Exhausted | `completed`, or `cancelled` if there is no answer and nothing to resume, as after `result.cancel()` |
 | Raises | `failed` or `cancelled` |
-| Abandoned early | The SDK lets the run continue in the background, and so does the adapter. The run is recorded when `result.run_loop_task` ends. Errors which the SDK reports only to the consumer, such as `MaxTurnsExceeded`, are then recorded as `cancelled` |
+| Abandoned early | The SDK lets the run continue in the background, and so does the adapter. The run is recorded when `result.run_loop_task` ends. Errors which the SDK reports only to the consumer, such as `MaxTurnsExceeded`, are then recorded as `cancelled`. If the caller keeps the iterator referenced without closing it, the SDK may pause and the run stays `running` |
 | Never iterated | The run remains `running` until `observation.close()`; its outcome cannot be known |
 
 The adapter never cancels or drains the caller's stream.

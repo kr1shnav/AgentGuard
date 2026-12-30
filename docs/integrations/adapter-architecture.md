@@ -1,6 +1,6 @@
 # Framework Adapter Architecture
 
-Status: architecture and implementation reference. The framework-independent contracts and the LangGraph and LangChain adapters are implemented; additional adapters remain planned.
+Status: architecture and implementation reference. The framework-independent contracts and the LangGraph, LangChain, and OpenAI Agents SDK adapters are implemented; additional adapters remain planned.
 
 ## Goals and boundaries
 
@@ -86,7 +86,7 @@ Parallel nodes and subgraphs retain source namespace, node name, and parent cont
 
 ## Optional dependencies
 
-The base package stays lightweight. Each implemented adapter has its own extra: `agentguard[langgraph]` (`langgraph>=0.2,<1.0`) and `agentguard[langchain]` (`langchain-core>=1.7.5,<2.0`). Core imports no optional package. Each adapter's `check_optional_dependency()` reports a missing extra or unsupported version with an actionable message; the LangChain adapter also calls it in `observe()`. Future `openai-agents`, `crewai`, and custom integrations own their compatibility matrices.
+The base package stays lightweight. Each implemented adapter has its own extra: `agentguard[langgraph]` (`langgraph>=0.2,<1.0`), `agentguard[langchain]` (`langchain-core>=1.7.5,<2.0`), and `agentguard[openai-agents]` (`openai-agents>=0.28,<0.31`). Core imports no optional package. Each adapter's `check_optional_dependency()` reports a missing extra or unsupported version with an actionable message; the LangChain and OpenAI Agents SDK adapters also call it in `observe()`. Future `crewai` and custom integrations own their compatibility matrices.
 
 ## Reliability and errors
 
@@ -101,7 +101,7 @@ Use captured source fixtures for normalizer unit tests; contract tests for ident
 ## Roadmap
 
 1. Expand shared contract and normalization test utilities without moving framework logic into core.
-2. Evaluate and add OpenAI Agents SDK, CrewAI, and custom-agent integrations separately.
+2. Evaluate and add CrewAI and custom-agent integrations separately.
 3. Formalize shared capabilities or richer domain models only after repeated needs across integrations.
 
 The abstraction stays small; framework-specific richness belongs in namespaced metadata until a core change is justified.
@@ -126,3 +126,13 @@ public callbacks and records run, step, LLM, and tool lifecycles with parent
 relationships. It does not record tokens, and it reports persistence failures after
 the execution instead of interrupting it. See the [user guide](langchain.md) and the
 [design](langchain-design.md).
+
+## OpenAI Agents SDK implementation status
+
+The adapter is implemented in `agentguard.integrations.openai_agents` and tested with
+`openai-agents` 0.28.0, 0.29.0, and 0.30.0. It observes one `Runner` call through
+public hooks and trace processors and records run, step, LLM, and tool lifecycles with
+parent relationships, including handoffs, guardrails, and nested agents. It does not
+record stream events, and it reports persistence failures after the execution instead of
+interrupting it. See the [user guide](openai-agents.md) and the
+[design](openai-agents-design.md).

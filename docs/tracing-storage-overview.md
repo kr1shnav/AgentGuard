@@ -2,7 +2,7 @@
 
 ## Purpose
 
-AgentGuard captures framework-neutral execution events, assigns deterministic per-run sequence numbers, and persists execution history for later inspection. The current implementation is intentionally small: the framework-independent adapter contracts and the LangGraph and LangChain adapters are implemented, while additional framework adapters remain planned. The dispatcher, recorder, tracing service, SQLite backend, storage configuration, and inspection CLI are implemented.
+AgentGuard captures framework-neutral execution events, assigns deterministic per-run sequence numbers, and persists execution history for later inspection. The current implementation is intentionally small: the framework-independent adapter contracts and the LangGraph, LangChain, and OpenAI Agents SDK adapters are implemented, while additional framework adapters remain planned. The dispatcher, recorder, tracing service, SQLite backend, storage configuration, and inspection CLI are implemented.
 
 ## Component architecture
 
@@ -35,6 +35,7 @@ The core domain models, lifecycle functions, recorder, dispatcher, and storage p
 | CLI run and trace inspection | Implemented |
 | LangGraph adapter and framework-specific event normalizer | Implemented for verified LangGraph 0.6.11 |
 | [LangChain adapter](integrations/langchain.md) and event normalizer | Implemented for `langchain-core>=1.7.5,<2.0` |
+| [OpenAI Agents SDK adapter](integrations/openai-agents.md) and event normalizer | Implemented for `openai-agents>=0.28,<0.31` |
 | Additional framework adapters and mappers | Planned |
 | PostgreSQL or other server backend | Planned |
 | Async storage protocol | Planned |
@@ -94,7 +95,7 @@ The same commands can use `AGENTGUARD_DATABASE_URL`. Empty databases and empty t
 
 ## Current limitations
 
-- LangGraph and LangChain adapters are available; integrations for other frameworks are not included yet.
+- LangGraph, LangChain, and OpenAI Agents SDK adapters are available; integrations for other frameworks are not included yet.
 - The current storage protocol and SQLite backend are synchronous.
 - The recorder and storage write are separate operations; a process crash or storage failure can create temporary divergence.
 - There is no automatic retry, reconciliation API, outbox, or exactly-once guarantee.
