@@ -1,6 +1,6 @@
 # Framework Adapter Architecture
 
-Status: architecture and implementation reference. The framework-independent contracts and the initial LangGraph adapter are implemented; additional adapters remain planned.
+Status: architecture and implementation reference. The framework-independent contracts and the LangGraph and LangChain adapters are implemented; additional adapters remain planned.
 
 ## Goals and boundaries
 
@@ -23,7 +23,7 @@ Framework imports, callback registration, event-shape handling, and version chec
 
 `TraceEvent` is a frozen record with AgentGuard UUID `id`, `run_id`, optional `step_id`, recorder-filled `sequence`, string `event_type`, timezone-aware `timestamp`, and copied `payload`. The existing `EventType` vocabulary covers run, LLM, tool, step, agent-message, and custom events.
 
-`EventDispatcher` routes already-normalized events to handlers and supports sync/async dispatch. `TracingService.record_event()` calls `TraceRecorder.record()` first, then persists the exact returned event. `TraceRecorder` owns sequence assignment under its lock; adapters must never calculate, copy, or repair the final sequence. Storage does not renumber events. The base package has no required framework dependency; LangGraph remains optional.
+`EventDispatcher` routes already-normalized events to handlers and supports sync/async dispatch. `TracingService.record_event()` calls `TraceRecorder.record()` first, then persists the exact returned event. `TraceRecorder` owns sequence assignment under its lock; adapters must never calculate, copy, or repair the final sequence. Storage does not renumber events. The base package has no required framework dependency; LangGraph and LangChain remain optional.
 
 ## Adapter responsibilities
 
@@ -80,13 +80,13 @@ LangGraph is the first implemented adapter and remains optional. Current public 
 
 The preferred approach is a wrapper around the caller's public `graph.stream()`/`graph.astream()` invocation, requesting only the modes needed by declared capabilities. It emits run lifecycle events, maps `updates` to node/step activity when the documented shape is sufficient, maps `messages` to LLM/message events, and maps `custom` to custom events. `debug` is opt-in diagnostics, not a required schema. The adapter must verify concrete stream shapes at runtime and preserve raw source data when fields are unavailable.
 
-If LangChain runnables/models/tools are used inside the graph, a future adapter may use their documented callback/config integration at the edge for finer LLM/tool events. That is optional and cannot be assumed for arbitrary Python nodes. No private Pregel state, monkey-patching, or undocumented callback fields may be used.
+If LangChain runnables/models/tools are used inside the graph, the separate [LangChain adapter](langchain.md) can observe the compiled graph through their documented callbacks for finer LLM/tool events. That is optional and cannot be assumed for arbitrary Python nodes. No private Pregel state, monkey-patching, or undocumented callback fields may be used.
 
 Parallel nodes and subgraphs retain source namespace, node name, and parent context; concurrent events are accepted in recorder order. Streaming tokens may be aggregated or emitted according to capability/configuration. Retries and checkpoint resume must retain attempt metadata. Interrupts are not automatically failures; until a stable domain event exists, preserve them as custom metadata.
 
 ## Optional dependencies
 
-The base package stays lightweight. A future distribution may provide `agentguard[langgraph]` containing only the adapter's tested LangGraph range. Core imports no optional package. Missing extras and unsupported versions must fail at adapter initialization with actionable messages. Future `langchain`, `openai-agents`, `crewai`, and custom integrations own their compatibility matrices. No dependency is added here.
+The base package stays lightweight. Each implemented adapter has its own extra: `agentguard[langgraph]` (`langgraph>=0.2,<1.0`) and `agentguard[langchain]` (`langchain-core>=1.7.5,<2.0`). Core imports no optional package. Each adapter's `check_optional_dependency()` reports a missing extra or unsupported version with an actionable message; the LangChain adapter also calls it in `observe()`. Future `openai-agents`, `crewai`, and custom integrations own their compatibility matrices.
 
 ## Reliability and errors
 
@@ -101,7 +101,7 @@ Use captured source fixtures for normalizer unit tests; contract tests for ident
 ## Roadmap
 
 1. Expand shared contract and normalization test utilities without moving framework logic into core.
-2. Evaluate and add LangChain, OpenAI Agents SDK, CrewAI, and custom-agent integrations separately.
+2. Evaluate and add OpenAI Agents SDK, CrewAI, and custom-agent integrations separately.
 3. Formalize shared capabilities or richer domain models only after repeated needs across integrations.
 
 The abstraction stays small; framework-specific richness belongs in namespaced metadata until a core change is justified.
@@ -117,3 +117,12 @@ for that verified version. The adapter supports direct
 ID, leaves sequence assignment to `TraceRecorder`, and does not claim universal
 tool lifecycle, LLM lifecycle, nested-graph parent relationships, or
 `events` normalization.
+
+## LangChain implementation status
+
+The adapter is implemented in `agentguard.integrations.langchain` and tested with
+`langchain-core` 1.7.5, 1.9.5, and 1.9.8. It observes one runnable execution through
+public callbacks and records run, step, LLM, and tool lifecycles with parent
+relationships. It does not record tokens, and it reports persistence failures after
+the execution instead of interrupting it. See the [user guide](langchain.md) and the
+[design](langchain-design.md).

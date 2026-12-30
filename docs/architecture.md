@@ -16,7 +16,7 @@ flowchart TD
     H --> I[CLI / Dashboard]
 ```
 
-The first implemented adapter is for LangGraph. LangGraph remains an optional integration and is not a dependency of the core framework.
+Adapters for LangGraph and LangChain are implemented. Both are optional integrations and not dependencies of the core framework.
 
 ## Component responsibilities
 
@@ -26,10 +26,10 @@ The integration interface defines the common contract for framework adapters. It
 
 ### Framework adapters
 
-Adapters contain framework-specific capture logic and dependency handling. They may use public framework extension points, callbacks, or event streams, but must not require monkey-patching or private framework APIs. Planned targets are:
+Adapters contain framework-specific capture logic and dependency handling. They may use public framework extension points, callbacks, or event streams, but must not require monkey-patching or private framework APIs. Targets are:
 
-- LangGraph first.
-- LangChain later.
+- LangGraph (implemented).
+- LangChain (implemented).
 - OpenAI Agents SDK later.
 - CrewAI later.
 
@@ -134,4 +134,4 @@ The architecture favors explicit boundaries and a small common event model over 
 
 New integrations should implement the common adapter contract, add only their own optional dependencies, and provide normalization tests for lifecycle, step, tool-call, error, cancellation, and unsupported-event cases. Adding an integration must not require changes to the core domain or force existing users to install the new framework.
 
-LangGraph is the first target because it establishes the adapter and event-normalization patterns. LangChain, OpenAI Agents SDK, and CrewAI can follow the same boundary once their supported public capture mechanisms and event semantics are evaluated.
+LangGraph was the first target and established the adapter and event-normalization patterns; LangChain followed the same boundary. OpenAI Agents SDK and CrewAI can follow the same boundary once their supported public capture mechanisms and event semantics are evaluated.

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-AgentGuard captures framework-neutral execution events, assigns deterministic per-run sequence numbers, and persists execution history for later inspection. The current implementation is intentionally small: the framework-independent adapter contracts and LangGraph adapter/normalizer are implemented, while additional framework adapters remain planned. The dispatcher, recorder, tracing service, SQLite backend, storage configuration, and inspection CLI are implemented.
+AgentGuard captures framework-neutral execution events, assigns deterministic per-run sequence numbers, and persists execution history for later inspection. The current implementation is intentionally small: the framework-independent adapter contracts and the LangGraph and LangChain adapters are implemented, while additional framework adapters remain planned. The dispatcher, recorder, tracing service, SQLite backend, storage configuration, and inspection CLI are implemented.
 
 ## Component architecture
 
@@ -34,6 +34,7 @@ The core domain models, lifecycle functions, recorder, dispatcher, and storage p
 | Environment-aware storage configuration and factory | Implemented |
 | CLI run and trace inspection | Implemented |
 | LangGraph adapter and framework-specific event normalizer | Implemented for verified LangGraph 0.6.11 |
+| [LangChain adapter](integrations/langchain.md) and event normalizer | Implemented for `langchain-core>=1.7.5,<2.0` |
 | Additional framework adapters and mappers | Planned |
 | PostgreSQL or other server backend | Planned |
 | Async storage protocol | Planned |
@@ -42,7 +43,7 @@ The core domain models, lifecycle functions, recorder, dispatcher, and storage p
 
 ## Run lifecycle
 
-1. A caller or future adapter creates a validated `AgentRun`.
+1. A caller or adapter creates a validated `AgentRun`.
 2. `TracingService.start_run()` persists the run through `StorageBackend`.
 3. Normalized events are submitted to `TracingService.record_event()` directly or through an explicitly registered dispatcher handler.
 4. A lifecycle operation (`complete_run`, `fail_run`, `cancel_run`, or `timeout_run`) applies the existing core transition function and persists the replacement run.
@@ -93,7 +94,7 @@ The same commands can use `AGENTGUARD_DATABASE_URL`. Empty databases and empty t
 
 ## Current limitations
 
-- The LangGraph adapter is available; integrations for other frameworks are not included yet.
+- LangGraph and LangChain adapters are available; integrations for other frameworks are not included yet.
 - The current storage protocol and SQLite backend are synchronous.
 - The recorder and storage write are separate operations; a process crash or storage failure can create temporary divergence.
 - There is no automatic retry, reconciliation API, outbox, or exactly-once guarantee.

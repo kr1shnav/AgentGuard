@@ -1,6 +1,6 @@
 # LangChain Adapter Design
 
-Status: design reference for `agentguard.integrations.langchain`. It applies the boundaries in [adapter-architecture.md](adapter-architecture.md) to LangChain and records the framework behaviour the design relies on.
+Status: design reference for `agentguard.integrations.langchain`. It applies the boundaries in [adapter-architecture.md](adapter-architecture.md) to LangChain and records the framework behaviour the design relies on. For installation and use, see the [user guide](langchain.md).
 
 ## Approach
 
