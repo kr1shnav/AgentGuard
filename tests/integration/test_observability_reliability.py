@@ -214,6 +214,17 @@ def test_locked_database_fails_cleanly_and_recovers(path) -> None:
         assert storage.query_runs(RunQuery(statuses=["completed"])).total == 1
 
 
+def test_opening_a_locked_database_is_a_storage_error(path) -> None:
+    SQLiteStorageBackend(path).close()
+    with closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(StorageError):
+            SQLiteStorageBackend(patient(path, 0.05))
+        other.execute("ROLLBACK")
+    with SQLiteStorageBackend(path) as storage:
+        assert storage.query_runs(RunQuery()).total == 0
+
+
 # Crashes
 
 CRASH = """

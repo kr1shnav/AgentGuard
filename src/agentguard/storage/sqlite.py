@@ -85,7 +85,11 @@ class SQLiteStorageBackend:
             UniqueConstraint("run_id", "sequence", name="uq_events_run_sequence"),
         )
         self._lock = RLock()
-        self._metadata.create_all(self._engine)
+        try:
+            self._metadata.create_all(self._engine)
+        except SQLAlchemyError as exc:
+            self._engine.dispose()
+            raise StorageError("failed to open the database") from exc
         self._create_indexes()
 
     def _create_indexes(self) -> None:
