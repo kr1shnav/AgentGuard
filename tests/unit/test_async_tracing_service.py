@@ -12,12 +12,18 @@ from agentguard.core.lifecycle import start_run
 from agentguard.storage import (
     AsyncSQLiteStorageBackend,
     RetryPolicy,
+    SQLiteStorageBackend,
     StorageError,
     StorageNotFoundError,
     StorageQueueFullError,
     TransientStorageError,
 )
-from agentguard.tracing import AsyncTracingService, EventDispatcher, TraceRecorder
+from agentguard.tracing import (
+    AsyncTracingService,
+    EventDispatcher,
+    TraceRecorder,
+    TracingService,
+)
 
 QUICK = {"retry": RetryPolicy(max_attempts=1), "busy_timeout": 0}
 
@@ -367,3 +373,31 @@ def test_service_can_be_used_from_several_event_loops(path) -> None:
         assert len(await service.get_events(run.id)) == 8
 
     use(path, scenario)
+
+
+def test_services_refuse_the_other_kind_of_storage(path) -> None:
+    with pytest.raises(TypeError, match="needs AsyncTracingService"):
+        TracingService(AsyncSQLiteStorageBackend(path), TraceRecorder())
+    with SQLiteStorageBackend() as storage:
+        with pytest.raises(TypeError, match="needs TracingService"):
+            AsyncTracingService(storage, TraceRecorder())
+
+
+def test_event_that_cannot_be_stored_does_not_prevent_recovery(path, locked) -> None:
+    async def scenario(service, storage):
+        run = new_run()
+        await service.start_run(run)
+        with pytest.raises(StorageError):
+            service.submit_event(new_event(run, broken=object()))
+        unlock = locked()
+        with pytest.raises(TransientStorageError):
+            await service.record_event(new_event(run))
+        with pytest.raises(TransientStorageError):
+            await service.recover_run(run)
+        unlock()
+        for recovered in (1, 0):
+            result = await service.recover_run(run)
+            assert (result.recovered, result.conflicts, result.rejected) == (recovered, (), (1,))
+        assert [event.sequence for event in await service.get_events(run.id)] == [2]
+
+    use(path, scenario, **QUICK)

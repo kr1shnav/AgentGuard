@@ -56,6 +56,8 @@ class AsyncSQLiteStorageBackend:
         for name, value in (("capacity", capacity), ("batch_size", batch_size)):
             if not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        if not isinstance(retry, RetryPolicy):
+            raise TypeError("retry must be a RetryPolicy")
         if overflow not in ("block", "raise"):
             raise ValueError("overflow must be 'block' or 'raise'")
         if busy_timeout is not None and not 0 <= busy_timeout < math.inf:

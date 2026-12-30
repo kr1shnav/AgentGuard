@@ -326,3 +326,8 @@ def test_synchronous_interface_is_unchanged() -> None:
         "close": ["self"],
     }
     assert list(inspect.signature(SQLiteStorageBackend).parameters) == ["database", "busy_timeout"]
+
+
+def test_retry_must_be_a_policy() -> None:
+    with pytest.raises(TypeError, match="RetryPolicy"):
+        AsyncSQLiteStorageBackend(retry=None)

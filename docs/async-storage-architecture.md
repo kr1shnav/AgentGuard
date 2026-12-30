@@ -102,7 +102,7 @@ A callback of a returned future runs in the worker. Submitting from there never 
 ## Cancellation
 
 - Cancelling `await storage.save_event(event)` withdraws the job if it has not started. If it has, the job completes. The event is stored completely or not at all, but a cancelled caller cannot tell which.
-- Cancelling `await service.record_event(event)` does not withdraw it. The recorder has already assigned the sequence, and withdrawing would leave a gap. The write continues, and a failure is reported by `flush()` or `close()`.
+- Cancelling `await service.record_event(event)` does not withdraw it. The recorder has already assigned the sequence, and withdrawing would leave a gap. The write continues, and a failure is reported by `AsyncTracingService.flush()`.
 
 ## Tracing
 
@@ -112,6 +112,8 @@ Framework callbacks are partly synchronous, and called in the loop or in other t
 
 1. after the start of the run, before anything is executed, so that an unusable database is still noticed first;
 2. at the end of the run, before the result is returned. The events are awaited before the final state of the run is written, because it contains the number of failures.
+
+If the task is cancelled at one of these points, the remaining writes of the run are completed first, blocking the loop. Otherwise the stored run would stay in the state `running`.
 
 No lock is held while waiting. Pending writes and failures are tracked for each run, so one run never receives the failures of another.
 
@@ -125,7 +127,7 @@ A durable outbox was considered and rejected: it would be another file with one 
 
 Delivery is therefore not exactly-once. An event is stored at most once, and each failure to store it is reported unless the process dies.
 
-If writes failed although the process survived, for example because the database was locked for long, the recorder still has the events. `AsyncTracingService.recover_run` waits for pending writes of the run, compares the recorded events with the stored ones by sequence and ID, and stores those which are missing. A sequence that is stored with another ID is reported as a conflict.
+If writes failed although the process survived, for example because the database was locked for long, the recorder still has the events. `AsyncTracingService.recover_run` waits for pending writes of the run, compares the recorded events with the stored ones by sequence and ID, and stores those which are missing. A sequence that is stored with another ID is reported as a conflict. An event that cannot be stored is reported too, and does not prevent the others from being stored.
 
 ## Alternatives not chosen
 

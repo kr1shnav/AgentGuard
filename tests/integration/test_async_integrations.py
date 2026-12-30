@@ -436,18 +436,21 @@ def test_transient_failures_are_repeated(execute, locked, path, framework) -> No
     assert stored(path, execute(scenario, **options))[0].status is RunStatus.COMPLETED
 
 
-def test_run_can_be_recovered_after_the_database_was_locked(execute, locked, path) -> None:
+@pytest.mark.parametrize("framework", CALLBACKS)
+def test_run_can_be_recovered_after_the_database_was_locked(
+    execute, locked, path, framework
+) -> None:
     async def scenario(service):
         async def step():
             unlocks.append(locked())
 
         unlocks = []
-        execution = Execution("langchain", service, step, on_observation_error="warn")
+        execution = Execution(framework, service, step, on_observation_error="warn")
         await execution.arun()
         unlocks[0]()
         assert execution.handle.failures
         assert all(isinstance(e, TransientStorageError) for e in execution.handle.failures)
-        await service.recover_run(execution.handle.run)
+        await service.recover_run(execution.handle.recorded_run)
         return execution
 
     options = {"retry": RetryPolicy(max_attempts=1), "busy_timeout": 0}
@@ -494,8 +497,11 @@ def test_streams_are_stored_when_they_end(execute, path) -> None:
 
 @pytest.mark.parametrize("adapter", [LangGraphAdapter, LangChainAdapter, OpenAIAgentsAdapter])
 def test_storage_without_submission_is_refused(adapter) -> None:
+    class Remote:
+        async def save_event(self, event): ...
+
     with pytest.raises(AdapterError, match="WriteBehindStorage"):
-        adapter(AsyncTracingService(object(), TraceRecorder()))
+        adapter(AsyncTracingService(Remote(), TraceRecorder()))
 
 
 @pytest.mark.parametrize("framework", CALLBACKS)

@@ -146,6 +146,11 @@ class LangGraphObservation:
         with self._state_lock:
             return self._active
 
+    @property
+    def recorded_run(self) -> AgentRun | None:
+        """Return the run as it was last written, or ``None`` before the start."""
+        return self._run
+
     def consume(self, input: Any, *, stream_mode: str | list[str] | None = None) -> Any:
         """Consume ``graph.stream`` and return the graph's final stream item."""
         mode = stream_mode or self._config.get("stream_mode", "updates")

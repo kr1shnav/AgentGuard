@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import inspect
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,7 +21,11 @@ from agentguard.core.lifecycle import (
 )
 from agentguard.core.models import AgentRun, Trace, TraceEvent
 from agentguard.storage.async_protocol import AsyncStorageBackend, WriteBehindStorage
-from agentguard.storage.exceptions import StorageError
+from agentguard.storage.exceptions import (
+    StorageClosedError,
+    StorageError,
+    TransientStorageError,
+)
 from agentguard.tracing.dispatcher import EventDispatcher
 from agentguard.tracing.recorder import TraceRecorder
 from agentguard.tracing.service import EventName
@@ -35,11 +40,13 @@ class RecoveryResult:
     """What ``AsyncTracingService.recover_run`` did.
 
     ``recovered`` is the number of events stored by it. ``conflicts`` contains
-    the sequences under which the storage has another event.
+    the sequences under which the storage has another event, and ``rejected``
+    those of events that cannot be stored, for example because of their content.
     """
 
     recovered: int
-    conflicts: tuple[int, ...]
+    conflicts: tuple[int, ...] = ()
+    rejected: tuple[int, ...] = ()
 
 
 @dataclass(slots=True)
@@ -62,6 +69,8 @@ class AsyncTracingService:
     """
 
     def __init__(self, storage: AsyncStorageBackend, recorder: TraceRecorder) -> None:
+        if not inspect.iscoroutinefunction(getattr(storage, "save_event", None)):
+            raise TypeError("a synchronous storage backend needs TracingService")
         self._storage = storage
         self._recorder = recorder
         self._writes: dict[UUID, _Writes] = {}
@@ -173,17 +182,38 @@ class AsyncTracingService:
             recorded = ()
         stored = {event.sequence: event.id for event in await self._storage.get_events(run.id)}
         missing = [event for event in recorded if event.sequence not in stored]
-        if missing:
-            await self._storage.save_events(missing)
+        rejected = await self._store_missing(missing)
         self._take_failures(run.id)
         return RecoveryResult(
-            recovered=len(missing),
+            recovered=len(missing) - len(rejected),
             conflicts=tuple(
                 event.sequence
                 for event in recorded
                 if stored.get(event.sequence, event.id) != event.id
             ),
+            rejected=rejected,
         )
+
+    async def _store_missing(self, events: list[TraceEvent]) -> tuple[int, ...]:
+        """Store events, and return the sequences of those which cannot be stored."""
+        if not events:
+            return ()
+        try:
+            await self._storage.save_events(events)
+            return ()
+        except (TransientStorageError, StorageClosedError):
+            raise
+        except StorageError:
+            pass  # At least one of them is invalid, which must not cost the others.
+        rejected = []
+        for event in events:
+            try:
+                await self._storage.save_event(event)
+            except (TransientStorageError, StorageClosedError):
+                raise
+            except StorageError:
+                rejected.append(event.sequence)
+        return tuple(rejected)
 
     async def _save(self, run: AgentRun) -> AgentRun:
         await self._store(run.id, self._storage.save_run(run))

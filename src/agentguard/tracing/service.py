@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import datetime
 from uuid import UUID
 
@@ -29,6 +30,9 @@ class TracingService:
     """
 
     def __init__(self, storage: StorageBackend, recorder: TraceRecorder) -> None:
+        if inspect.iscoroutinefunction(getattr(storage, "save_event", None)):
+            # Its coroutines would never run, and every record would be lost.
+            raise TypeError("an asynchronous storage backend needs AsyncTracingService")
         self._storage = storage
         self._recorder = recorder
 

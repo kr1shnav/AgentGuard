@@ -101,7 +101,7 @@ class RunObservation:
             return tuple(self._failures)
 
     @property
-    def run(self) -> AgentRun | None:
+    def recorded_run(self) -> AgentRun | None:
         """Return the run as it was last written, or ``None`` before the start.
 
         After a storage failure, pass it to ``AsyncTracingService.recover_run``.
