@@ -154,14 +154,17 @@ def list_runs(
     ] = None,
     sort: Annotated[RunSort | None, typer.Option(help="Default: started_at.")] = None,
     ascending: Annotated[bool, typer.Option("--ascending", help="Lowest first.")] = False,
-    limit: Annotated[int | None, typer.Option(help="Runs per page, at most 1000.")] = None,
+    limit: Annotated[
+        int | None, typer.Option(help="Runs per page, at most 1000; default: 50.")
+    ] = None,
     offset: Annotated[int | None, typer.Option(help="Runs to skip.")] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Print one JSON document.")] = False,
 ) -> None:
     """List persisted agent runs.
 
-    Without options, all runs are listed in the order of their IDs. With any option, one
-    page of matching runs is listed, newest first, 50 by default.
+    Without options, all runs are listed in the order of their IDs.
+
+    With any option, one page of matching runs is listed, newest first.
     """
     given = {
         "statuses": status,

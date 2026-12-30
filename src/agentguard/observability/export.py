@@ -112,9 +112,7 @@ def write_trace(
         "run": run,
         "trace": {
             "framework": trace.framework,
-            "event_count": trace.event_count,
-            "started_at": _iso(trace.started_at),
-            "ended_at": _iso(trace.ended_at),
+            **trace.model_dump(mode="json", include={"event_count", "started_at", "ended_at"}),
             "run_duration": _data(trace.run_duration),
             "trace_duration": _data(trace.trace_duration),
         },
@@ -264,10 +262,6 @@ def _finite(value: Any) -> Any:
     if isinstance(value, list):
         return [_finite(item) for item in value]
     return None if isinstance(value, float) and not math.isfinite(value) else value
-
-
-def _iso(value: Any) -> str | None:
-    return value.isoformat() if value else None
 
 
 def _text(value: Any) -> Any:

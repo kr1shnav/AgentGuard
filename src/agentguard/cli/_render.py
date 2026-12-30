@@ -75,14 +75,15 @@ def render_metrics(metrics: RunMetrics) -> Iterator[str]:
     yield ""
     yield f"Model calls: {_operation(metrics.llm)}"
     for model in metrics.models:
-        name = "/".join(part for part in (model.provider, model.name) if part) or "unknown"
+        name = model.name or "unknown model"
+        name = f"{model.provider}/{name}" if model.provider else name
         yield f"  {name}: {_operation(model)}"
         yield f"    Tokens: {_tokens(model.tokens)}"
         if metrics.cost.pricing:
             yield f"    Estimated cost: {_estimate(model.estimated_cost)}"
     yield "Tools:" if metrics.tools else "Tools: none"
     for tool in metrics.tools:
-        yield f"  {tool.name or 'unknown'}: {_operation(tool)}"
+        yield f"  {tool.name or 'unknown tool'}: {_operation(tool)}"
 
 
 def _label(span: Span) -> str:

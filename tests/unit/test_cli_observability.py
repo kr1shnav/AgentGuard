@@ -88,6 +88,7 @@ def test_metrics_as_text(invoke, pricing) -> None:
     assert "Estimated cost: 0.00011 EUR (incomplete: 1 of 2 calls; no_price_for_model x1)" in text
     assert "  Prices: mine\n" in text
     assert "p/m: 1 call, duration mean 250.0 ms, max 250.0 ms, time to first token" in text
+    assert "  unknown model: 1 call" not in text and "  other: 1 call" in text
     assert "  search: 1 call, 1 failed, duration mean 1.000 s" in text
 
 

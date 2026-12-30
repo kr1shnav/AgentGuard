@@ -116,6 +116,7 @@ def test_json_contains_the_derived_records(storage, run) -> None:
     ]
     assert [event["sequence"] for event in document["events"]] == list(range(1, 10))
     assert document["trace"]["run_duration"] == {"seconds": 9.5, "source": "measured"}
+    assert document["trace"]["started_at"] == document["events"][0]["timestamp"]
     assert text.isascii()
 
 
