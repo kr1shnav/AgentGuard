@@ -401,6 +401,8 @@ agentguard --database-url agentguard.sqlite show-trace RUN_ID
 
 `show-run` prints the run and its metadata. `show-trace` prints the sequence, type, time, event ID, and step ID of each event, but not payloads; read those from Python.
 
+`inspect-run`, `metrics`, and `export` show the spans, failures, timing, and tokens derived from the events; see [Traces](../tracing.md), [Metrics](../metrics.md), and [Export](../export.md).
+
 ## Configuration
 
 Options are passed to `adapter.start(config={...})` and apply to handles created afterwards. Calling `start()` is optional. Unknown options raise `AdapterError`.
@@ -422,7 +424,7 @@ SDK options such as `max_turns`, `context`, `session`, and `run_config` are pass
 | Tool | `tool_started`, then `tool_completed` or `tool_failed` |
 | Agent, handoff, guardrail, MCP tool listing, custom span | `step_started`, then `step_completed` or `step_failed` |
 
-`payload["step_kind"]` tells the kinds of step apart. Token usage is stored when the model reports it. Payload fields are listed in the [design document](openai-agents-design.md#payload).
+`payload["step_kind"]` tells the kinds of step apart. Token usage is stored when the model reports it. The duration of the run is measured; those of steps are derived from the timestamps of their events. The time to the first token is not recorded. Payload fields are listed in the [design document](openai-agents-design.md#payload).
 
 Part of this comes from the SDK's tracing. If you disable tracing, the trace has less detail; see [Sensitive data](#sensitive-data).
 
@@ -483,7 +485,7 @@ stored: [1, 2, 4, 5, 6]
 
 For streams the error is raised at the end of the iteration, and its `result` is the same object as `stream.result`. With `"warn"` nothing is raised; check `handle.failures`. If the execution itself fails, you get its own exception, with a note about any observation failures.
 
-`run.metadata["observation"]` holds `failure_count`, `anomaly_count` (1 if the trace processors were replaced during the run), and `incomplete_steps`. A failure to write the final status or event cannot be counted there; it appears only in `handle.failures` and the raised error. If the final status is lost, the stored run remains `running`.
+`run.metadata["timing"]` holds the measured `duration_seconds` of the run. `run.metadata["observation"]` holds `failure_count`, `anomaly_count` (1 if the trace processors were replaced during the run), and `incomplete_steps`. A failure to write the final status or event cannot be counted there; it appears only in `handle.failures` and the raised error. If the final status is lost, the stored run remains `running`.
 
 ## Sensitive data
 
@@ -543,6 +545,7 @@ To keep content out of both, set both, or remove the exporter and set `capture_i
 - A failed model call is `llm_failed` only if the model reports the error on a span. With other models it remains an incomplete step; the run is still `failed` with the exception.
 - Model calls inside nested agents are recorded only if the model emits spans.
 - Events that arrive after the run has ended are not recorded; they are logged and counted in `handle.late_event_count`. Steps still open at the end are listed in `incomplete_steps`.
+- Only the error of the run has a [category](../tracing.md#error-categories), because the SDK reports errors on spans as text.
 - Cancelled runs have no terminal event. The agent of a cancelled run may appear as `step_completed`, because the SDK ends it without an error.
 - If an error handler for `max_turns` provides the answer, the run is `completed` although its agent is `step_failed`.
 

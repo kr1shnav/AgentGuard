@@ -13,7 +13,9 @@ flowchart TD
     E --> F[AgentGuard Core / lifecycle]
     E --> G[Trace Recorder]
     E --> H[Storage Backend]
+    H --> J[Observability: spans, metrics, failures, export]
     H --> I[CLI / Dashboard]
+    J --> I
 ```
 
 Adapters for LangGraph, LangChain, and the OpenAI Agents SDK are implemented. All are optional integrations and not dependencies of the core framework.
@@ -66,15 +68,19 @@ The core owns domain rules such as lifecycle validity, execution relationships, 
 
 ### Trace recorder
 
-The trace recorder consumes normalized events and builds in-memory event traces. It owns per-run event ordering and tolerates synchronous and asynchronous event arrival according to the ordering guarantees provided by the adapter and dispatcher. Core lifecycle functions remain responsible for valid execution transitions; richer step and tool-call relationships are future capture work.
+The trace recorder consumes normalized events and builds in-memory event traces. It owns per-run event ordering and tolerates synchronous and asynchronous event arrival according to the ordering guarantees provided by the adapter and dispatcher. Core lifecycle functions remain responsible for valid execution transitions. Step and tool-call relationships are derived from the events by the observability package.
 
 ### Storage
 
 Storage persists normalized runs and traces independently of the framework integration that produced them. SQLite is the initial local persistence backend, accessed through the storage boundary. Storage APIs should accept AgentGuard domain data rather than framework objects, allowing other backends to be considered later without changing adapters or the core.
 
+### Observability
+
+`agentguard.observability` derives spans, durations, token and cost figures, and failures from stored events, and exports them. It reads through the storage boundary, stores nothing, and knows no framework. See the [design](observability-architecture.md).
+
 ### CLI and dashboard
 
-The CLI and future dashboard consume stored AgentGuard data for test execution, trace inspection, tool-call review, and regression comparison. They are downstream consumers and must not reach into framework adapters to reconstruct execution state.
+The CLI lists, inspects, measures, and exports stored runs. Test execution, regression comparison, and the dashboard are planned. The CLI and the dashboard are downstream consumers and must not reach into framework adapters to reconstruct execution state.
 
 ## Execution capture flow
 
@@ -84,8 +90,8 @@ The CLI and future dashboard consume stored AgentGuard data for test execution, 
 4. The normalization layer maps those signals to AgentGuard events while retaining timestamps, ordering, and relationships.
 5. The dispatcher forwards normalized events to the tracing service.
 6. The tracing service coordinates core lifecycle transitions, the trace recorder, and storage.
-7. The storage backend persists the resulting run and normalized events. `TraceStep` and `ToolCall` remain available domain concepts for future capture and persistence expansion.
-8. The CLI or dashboard reads the stored data for inspection and comparison.
+7. The storage backend persists the resulting run and normalized events. `TraceStep` and `ToolCall` remain domain concepts that no adapter produces.
+8. The observability package derives spans and figures from the stored events when the CLI or an application reads them.
 
 The capture path is observational. AgentGuard should not change the agent's execution semantics or require the agent to use a particular LLM provider.
 
@@ -113,15 +119,16 @@ The dependency direction is intentionally one-way:
 
 ```text
 Framework adapter -> normalization -> dispatcher -> core -> recorder -> storage
-                                                           ^
-                                                CLI / dashboard readers
+                                                                         ^
+                                     CLI / dashboard readers -> observability
 ```
 
 - Core imports no framework-specific packages.
 - Integrations depend on the integration contract and normalization boundary.
 - Optional framework packages are declared only by their corresponding optional integration.
 - Storage depends on AgentGuard domain models, not on adapters.
-- CLI and dashboard code consume core or storage interfaces, not private framework state.
+- Observability depends on the core models and the storage protocol, not on integrations.
+- CLI and dashboard code consume core, storage, or observability interfaces, not private framework state.
 - No LLM provider is required by the core.
 
 ## Architectural trade-offs

@@ -76,7 +76,7 @@ LangChain gives each callback a `run_id` and `parent_run_id`. These identify Lan
 
 `llm_failed` and `step_failed` are added to the standard vocabulary. `tool_failed` and `run_failed` already existed, but a failed model call or step could only be represented as `completed` or `custom`; the first is false and the second hides a failure. `event_type` remains a string, so stored traces and other adapters are unaffected.
 
-Tokens, `on_text`, and `on_stream_event` are not recorded. The aggregated model response is in `llm_completed`.
+Tokens, `on_text`, and `on_stream_event` are not recorded; `on_llm_new_token` is used only to measure the time to the first token. The aggregated model response is in `llm_completed`.
 
 ### Payload
 
@@ -86,9 +86,12 @@ name            operation name, or None when LangChain supplied none
 step_kind       chain | retriever | llm | chat_model | tool
 parent_step_id  derived parent, or None
 input / output  serialized content (omitted when capture_io is False)
-error           type, and message (message omitted when capture_io is False)
+error           type, category if the class is known, and message (message omitted when capture_io is False)
+control_flow    true when LangGraph raised the exception to interrupt or redirect a graph
+timing          duration_seconds, and time_to_first_token_seconds for streamed model calls; on end events
 tags, metadata  LangChain values, when present
 model, usage    selected model parameters and token counts, when present
+cached          true when a model call was answered from LangChain's cache
 tool_call_id    when LangChain supplies one
 handled         true when a tool error was consumed by handle_tool_error
 data            custom event or agent action content (omitted when capture_io is False)
@@ -98,7 +101,7 @@ malformed       names of callback fields that had an unexpected type, when any
 
 Only an allow-list of invocation parameters is retained and the `serialized` constructor data is reduced to a name, so credentials held by a component are not copied. Metadata values under credential-like keys are redacted, because LangGraph copies `configurable` values, including an `api_key`, into metadata. Prompts, tool arguments, outputs, and other metadata can still contain sensitive data; `capture_io=False` omits content.
 
-The callbacks carry no source time, so `timestamp` is the UTC time at which the handler received the callback.
+The callbacks carry no source time, so `timestamp` is the UTC time at which the handler received the callback. Durations are measured separately by the handler with a monotonic clock.
 
 ## Lifecycle
 

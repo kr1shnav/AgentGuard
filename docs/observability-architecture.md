@@ -1,6 +1,6 @@
 # Observability Architecture
 
-Status: design reference for `agentguard.observability` and run queries in `agentguard.storage`.
+Status: implemented; design reference for `agentguard.observability` and run queries in `agentguard.storage`. For use, see the guides on [traces](tracing.md), [metrics](metrics.md), [queries](querying.md), and [export](export.md).
 
 ## Principle: events are stored, everything else is derived
 
@@ -26,7 +26,7 @@ The reasons:
 
 The cost is that values which exist only after derivation, such as token totals, cannot be filtered in a database query.
 
-`agentguard.observability` depends on the core models only. It contains no framework names; adapters express framework knowledge through the payload conventions below.
+`agentguard.observability` depends on the core models and, for reading, on the storage protocol. It contains no framework names; adapters express framework knowledge through the payload conventions below.
 
 ## Model
 
@@ -38,7 +38,7 @@ One run has one trace. The trace has no identity of its own; `run_id` identifies
 | `Span` | One step: ID, parent, kind, name, status, times, model, usage, error, attributes, and the sequence of its first and last event |
 | `TraceIssue` | One inconsistency, such as a missing start or a sequence gap |
 | `RunMetrics` | Timing, token, and cost figures of a run, by model and tool |
-| `Failure` | One failed span, or the failed run, with its location |
+| `FailureReport`, `Failure` | The error of the run and its failed spans, each with its location |
 
 A span does not contain inputs and outputs. They stay in the events, which the span refers to by sequence.
 
@@ -57,7 +57,7 @@ A span does not contain inputs and outputs. They stay in the events, which the s
 
 ### Span status
 
-`completed`, `failed`, or `incomplete`. A span without an end is `incomplete`; whether it is still running follows from the status of the run. A failed tool whose error was returned to the model is `failed` with `handled: true`.
+`completed`, `failed`, `interrupted`, or `incomplete`. A span without an end is `incomplete`; whether it is still running follows from the status of the run. A failed tool whose error was returned to the model is `failed` with `handled: true`.
 
 Frameworks also use exceptions for control flow. LangChain reports a LangGraph interrupt as a chain error, for example. The adapter marks these with `control_flow: true`, and the span is `interrupted`, not `failed`.
 
@@ -78,10 +78,10 @@ Nothing is repaired silently. These issues are reported:
 | `missing_start` | An end with a `step_id` but no start. Handoffs are exempt, because a hook reports them as one moment |
 | `missing_end` | An open span in a finished run |
 | `duplicate_start`, `duplicate_end` | A second start or end of a span |
-| `missing_parent`, `parent_cycle` | The parent is not a span of the run, or the ancestors form a cycle. The span becomes a root and keeps its `parent_id` |
+| `missing_parent`, `parent_cycle` | The parent is not a span of the run, or spans form a cycle. The span, or the first observed span of the cycle, becomes a root and keeps its `parent_id`; the others keep their parents |
 | `sequence_gap`, `duplicate_sequence` | Lost or conflicting events |
 | `negative_duration` | A span ends before it starts |
-| `missing_run_start` | No `run_started` event |
+| `missing_run_start` | No `run_started` event, although there are other events or the run is over |
 | `missing_run_end` | A `completed` or `failed` run without its terminal event. Cancelled and timed-out runs never have one |
 | `event_after_run_end` | An event after the terminal event |
 
@@ -107,7 +107,7 @@ These keys have a common meaning for every adapter. All are optional.
 | `timing.duration_seconds`, `timing.time_to_first_token_seconds` | Measured by the adapter with a monotonic clock |
 | `cost.amount`, `cost.currency` | Cost reported by the provider. No bundled adapter supplies it; it is available to custom integrations |
 
-LangGraph `updates` events gain `name`, `step_kind: "node"`, `source.framework`, and `cached`, and its `run_failed` gains `error` with the type only, since this adapter has no option to exclude content. Existing keys do not change.
+LangGraph `updates` events have `name` and `step_kind: "node"` if one node produced the update, `source.framework`, and `cached`. Its `run_failed` has `error` with the type and category only, since this adapter has no option to exclude content.
 
 ## Timing
 
@@ -136,9 +136,9 @@ An estimate needs a price for the model and known input and output tokens; other
 
 ## Failures
 
-A failure consists of facts: the event that reported it, the failed operation, the path from the root, the parent, the error type, and whether it was handled. `origin` marks a failed span without an unhandled failed descendant, the deepest place at which the failure was observed. It is not called a root cause.
+A failure consists of facts: the event that reported it, the failed operation, the path from the root, the parent, the error type, and whether it was handled. `origin` marks a failed span without an unhandled failed direct child, the deepest place at which the failure was observed. It is not called a root cause.
 
-A failure is `recovered` if it was handled or if its parent, or the run for a root, completed. This covers successful retries and fallbacks, which frameworks do not mark. If a run failed without a failed span, as with SDK tracing disabled, the error of the run is the only failure and its incomplete spans are listed.
+A failure is `recovered` if it was handled or if an enclosing span or the run completed. This covers successful retries and fallbacks, which frameworks do not mark. If a run failed without a failed span, as with SDK tracing disabled, the report has no `Failure`, only the error of the run and its incomplete spans.
 
 The category is only set if the adapter determined it from the exception class: `timeout`, `cancelled`, `rate_limit`, `authentication`, `connection`, `limit_exceeded`, `guardrail`, or `invalid_output`. The OpenAI Agents SDK reports errors on spans as text, so there only the run has a category. Error messages are never interpreted. Everything else is `unclassified`.
 
@@ -146,7 +146,7 @@ The category is only set if the adapter determined it from the exception class: 
 
 `StorageBackend` is unchanged, so existing backends remain valid. `QueryableStorage` extends it with `query_runs(RunQuery) -> RunPage` and `iter_events(run_id)`. SQLite implements both.
 
-Filters are status, framework, agent, start time, duration, failures, tool, model, and metadata. They run in SQLite on the existing columns and JSON values. Duration is filtered as `finished_at - started_at` for all runs, because older ones have no measured value. Only indexes are added; no table or column changes, so a database can still be used by an earlier version.
+Filters are status, framework, agent, start time, duration, failures, tool, model, and metadata. They run in SQLite on the existing columns and JSON values. Duration is filtered as `finished_at - started_at` for all runs, because older ones have no measured value. Only two indexes are added; no table or column changes, so a database can still be used by an earlier version. They are created when a database is opened, but only if that is possible without waiting: a database that is read-only or being written to is used without them, and the next opening tries again. Other filters gained little from an index in `scripts/benchmark_observability.py`.
 
 ## Export
 
@@ -155,11 +155,13 @@ Filters are status, framework, agent, start time, duration, failures, tool, mode
 | `json` | One document: run, spans, metrics, failures, issues, events |
 | `jsonl` | The same records, one per line, for large traces |
 
-Events can be left out of either format for a summary. The formats have a schema name and version. Events are the authoritative part; a reader restores the run and events and derives the rest again. Exports are written as a stream. OpenTelemetry is not implemented and no compatibility is claimed.
+Events can be left out of either format for a summary. The formats have a schema name and version, and the reader accepts exactly the current version. The run and events are the authoritative part; a reader restores them and derives the rest again. Exports are written as a stream. OpenTelemetry is not implemented and no compatibility is claimed.
 
 ## Privacy
 
-Derivation adds no content to the database. Without content capture, error messages are absent from events and therefore from failures and exports. With it, an export contains everything stored unless payloads are omitted on request.
+Derivation adds no content to the database. Without content capture, error messages are absent from events and therefore from failures and exports. With it, an export contains everything stored unless content is left out on request.
+
+An export without content is built from an allow-list of descriptive payload and metadata keys, not by removing known content, so that a key added by an integration later is not exported by mistake. The derived records are computed from the reduced events. They therefore lack error messages, and span attributes other than `source.framework` and `guardrail.triggered`, such as tool call IDs, handoffs, and tags. Names are kept. The list is in the [export guide](export.md#leaving-out-content).
 
 ## Alternatives not chosen
 
@@ -170,7 +172,7 @@ Derivation adds no content to the database. Without content capture, error messa
 
 ## Limitations of the sources
 
-- LangGraph `updates` report finished nodes only: starts, durations, parents, and nodes inside subgraphs are unknown. The other stream modes create no spans. A graph observed through the LangChain adapter has complete spans.
+- LangGraph `updates` report finished nodes only: starts, durations, parents, and nodes inside subgraphs are unknown. The other stream modes create no spans. Model calls are not recorded, so token and cost figures of such a run say nothing about its actual use. A graph observed through the LangChain adapter has complete spans.
 - LangChain reports the models of `with_fallbacks` as siblings of the fallback, not as its children.
 - With OpenAI Agents SDK tracing disabled, nested agents and their tokens are missing without an issue, because nothing reports them.
 - If a run is observed inside another observed run, both contain the inner model calls. Totals of one run are correct, but adding the two counts them twice.

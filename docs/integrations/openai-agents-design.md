@@ -117,6 +117,8 @@ malformed       names of fields with an unexpected type, when any
 
 A tool's input is set on its span only after the start, so it is stored on the terminal event.
 
+Steps have no `timing` and their errors no `category`: the SDK provides timestamps and error texts. The adapter measures the run itself and sets the category of the error on `run_failed`.
+
 ## Outcome
 
 | `Runner` call | Run status | Terminal event |

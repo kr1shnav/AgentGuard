@@ -276,6 +276,8 @@ agentguard --database-url agentguard.sqlite show-trace RUN_ID
 
 `show-run` prints the run and its metadata. `show-trace` prints the sequence, type, time, event ID, and step ID of each event, but not payloads; read those from Python.
 
+`inspect-run`, `metrics`, and `export` show the spans, failures, timing, and tokens derived from the events; see [Traces](../tracing.md), [Metrics](../metrics.md), and [Export](../export.md).
+
 ## Configuration
 
 Options are passed to `adapter.start(config={...})` and apply to handles created afterwards. Unknown options raise `AdapterError`.
@@ -299,7 +301,7 @@ Your own callbacks, in either config, keep working next to the adapter's.
 | Tool | `tool_started`, then `tool_completed` or `tool_failed` |
 | Custom event, retry callback, legacy agent action | `custom` |
 
-Token usage is stored when the model reports it. Payload fields are listed in the [design document](langchain-design.md#payload).
+Token usage is stored when the model reports it. End events have the measured duration of the operation, and for a streamed model call the time to its first token. An answer from LangChain's model cache is marked `cached`. Errors of known classes have a [category](../tracing.md#error-categories). Payload fields are listed in the [design document](langchain-design.md#payload).
 
 ## Lifecycle and failures
 
@@ -349,7 +351,7 @@ stored: [1, 3, 4]
 
 For streams `result` is `None`, because the chunks were already delivered. With `"warn"` nothing is raised; check `handle.failures`. If the execution itself fails, you get its own exception, with a note about any observation failures.
 
-`run.metadata["observation"]` holds `failure_count`, `anomaly_count` (inconsistent callbacks, not recorded), and `incomplete_steps`. A failure to write the final status or event cannot be counted there; it appears only in `handle.failures` and the raised error. If the final status is lost, the stored run remains `running`.
+`run.metadata["timing"]` holds the measured `duration_seconds` of the run. `run.metadata["observation"]` holds `failure_count`, `anomaly_count` (inconsistent callbacks, not recorded), and `incomplete_steps`. A failure to write the final status or event cannot be counted there; it appears only in `handle.failures` and the raised error. If the final status is lost, the stored run remains `running`.
 
 ## Sensitive data
 
@@ -376,11 +378,11 @@ Metadata values are replaced with `"[redacted]"` when their key looks like a cre
 
 **Trace content**
 
-- Streamed tokens are not recorded, only the final model response.
+- Streamed tokens are not recorded, only the final model response and the time to the first token.
 - When a chain is streamed, its start event has the placeholder input `{"input": ""}`. The real input is on its end event.
 - Callbacks that arrive after the run has ended are not recorded; they are logged and counted in `handle.late_event_count`. Steps still open at the end are listed in `incomplete_steps`. Closing an asynchronous stream early typically causes both.
 - Cancelled runs have no terminal event.
-- LangGraph's `interrupt()` and `Command(graph=Command.PARENT)` are exceptions internally, so the affected steps appear as `step_failed` although the run completes.
+- LangGraph's `interrupt()` and `Command(graph=Command.PARENT)` are exceptions internally, so the affected steps are recorded as `step_failed` although the run completes. These events have `control_flow: true`, and the spans are `interrupted`, not `failed`.
 - A tool error consumed by `handle_tool_error` is recorded as `tool_failed` with `handled: true` only if the tool was invoked with a tool call ID. Otherwise LangChain returns a plain string and the event is `tool_completed`.
 
 **Testing**

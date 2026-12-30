@@ -8,14 +8,17 @@ AgentGuard is in early development. Available now:
 
 - Execution tracing with ordered run, step, model, and tool events
 - Local trace storage in SQLite
-- A CLI for inspecting stored runs and traces
+- [Traces](docs/tracing.md) derived from the events: a tree of agents, model calls, tools, and other steps, with durations and located failures
+- [Metrics](docs/metrics.md): timing, token usage, and cost estimates from prices that you supply
+- [Queries](docs/querying.md) for stored runs, and [export](docs/export.md) as JSON and JSON Lines
+- A CLI for all of these
 - Optional LangChain, LangGraph, and OpenAI Agents SDK integrations
 
 Test definitions, behaviour assertions, evaluation, regression comparison, and the dashboard are planned and not implemented yet.
 
 ## Framework integrations
 
-Integrations are optional and record agent executions through the same tracing and storage layer.
+Integrations are optional and record agent executions through the same tracing and storage layer. How much detail a trace has [depends on the framework](docs/tracing.md#what-each-integration-records).
 
 | Framework | Extra | Supported versions | Guide |
 | --- | --- | --- | --- |
@@ -35,15 +38,25 @@ uv sync --extra langchain --extra langgraph --extra openai-agents
 
 ```shell
 uv run agentguard list-runs
+uv run agentguard list-runs --failures --since 2026-01-01
+uv run agentguard inspect-run RUN_ID
+uv run agentguard metrics RUN_ID
+uv run agentguard export RUN_ID --output trace.json
 uv run agentguard show-run RUN_ID
 uv run agentguard show-trace RUN_ID
 ```
+
+`inspect-run` shows the spans and failures of a run, and `show-trace` its stored events. An export contains prompts, answers, and tool data unless you add `--no-content`.
 
 The CLI reads `~/.agentguard/agentguard.sqlite` by default. Set `AGENTGUARD_DATABASE_URL`, or pass `--database-url PATH` before the command, to use another database.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
+- [Traces, spans, and failures](docs/tracing.md)
+- [Metrics and cost](docs/metrics.md)
+- [Finding runs](docs/querying.md)
+- [Exporting traces](docs/export.md)
+- [Architecture](docs/architecture.md), and that of [observability](docs/observability-architecture.md)
 - [Tracing and storage](docs/tracing-storage-overview.md)
 - [Product specification](docs/specification.md)
 - [Contributing](CONTRIBUTING.md)

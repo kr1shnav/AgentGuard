@@ -82,7 +82,7 @@ The preferred approach is a wrapper around the caller's public `graph.stream()`/
 
 If LangChain runnables/models/tools are used inside the graph, the separate [LangChain adapter](langchain.md) can observe the compiled graph through their documented callbacks for finer LLM/tool events. That is optional and cannot be assumed for arbitrary Python nodes. No private Pregel state, monkey-patching, or undocumented callback fields may be used.
 
-Parallel nodes and subgraphs retain source namespace, node name, and parent context; concurrent events are accepted in recorder order. Streaming tokens may be aggregated or emitted according to capability/configuration. Retries and checkpoint resume must retain attempt metadata. Interrupts are not automatically failures; until a stable domain event exists, preserve them as custom metadata.
+Parallel nodes and subgraphs retain source namespace, node name, and parent context; concurrent events are accepted in recorder order. Streaming tokens may be aggregated or emitted according to capability/configuration. Retries and checkpoint resume must retain attempt metadata. Interrupts are not automatically failures; until a stable domain event exists, they are preserved as `custom` events, or marked with `control_flow` where a framework reports them as errors.
 
 ## Optional dependencies
 
@@ -114,7 +114,8 @@ through the optional `langgraph>=0.2,<1.0` extra, with an explicit runtime check
 for that verified version. The adapter supports direct
 `stream()`/`astream()` consumption for `values`, `updates`, `messages`, `custom`,
 `debug`, `checkpoints`, `tasks`, and documented multi-mode tuples. It requires a caller-provided AgentGuard run
-ID, leaves sequence assignment to `TraceRecorder`, and does not claim universal
+ID, leaves sequence assignment to `TraceRecorder`, names the node of an `updates` item,
+measures the duration of the run, and does not claim universal
 tool lifecycle, LLM lifecycle, nested-graph parent relationships, or
 `events` normalization.
 
@@ -123,7 +124,8 @@ tool lifecycle, LLM lifecycle, nested-graph parent relationships, or
 The adapter is implemented in `agentguard.integrations.langchain` and tested with
 `langchain-core` 1.7.5, 1.9.5, and 1.9.8. It observes one runnable execution through
 public callbacks and records run, step, LLM, and tool lifecycles with parent
-relationships. It does not record tokens, and it reports persistence failures after
+relationships and measured durations. It does not record streamed tokens, only the time
+to the first one, and it reports persistence failures after
 the execution instead of interrupting it. See the [user guide](langchain.md) and the
 [design](langchain-design.md).
 

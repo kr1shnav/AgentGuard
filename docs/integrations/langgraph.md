@@ -103,7 +103,7 @@ The adapter supports the public modes below:
 
 | Mode | AgentGuard mapping | Notes |
 | --- | --- | --- |
-| `updates` | `step_completed` | Preserves the node-keyed state update. It does not infer a step start. |
+| `updates` | `step_completed`; `custom` for an interrupt | Preserves the node-keyed state update. If one node produced it, `name` is the node and `step_kind` is `node`; `cached` marks a result from the node cache. It does not infer a step start. |
 | `messages` | `agent_message` | Preserves the `(message_chunk, metadata)` pair; Pydantic message objects are serialized through `model_dump()`. |
 | `custom` | `custom` | Supported when the graph emits custom data; no custom event is fabricated. |
 | `debug`, `values`, `checkpoints`, `tasks` | `custom` | Retains mode-specific data as a diagnostic payload; no undocumented lifecycle schema is assumed. |
@@ -113,7 +113,7 @@ Each supported mode is normalized and forwarded through `TracingService`; `Trace
 
 ## Lifecycle and persistence
 
-`run_id` is mandatory. The adapter never fabricates an execution identifier. Before consuming the first item it persists a running `AgentRun` and records `run_started`. Normal exhaustion completes the run and records `run_completed`; a graph or normalization exception fails the run, records `run_failed`, and re-raises the original exception. One observation handle cannot be reused.
+`run_id` is mandatory. The adapter never fabricates an execution identifier. Before consuming the first item it persists a running `AgentRun` and records `run_started`. Normal exhaustion completes the run and records `run_completed`; a graph or normalization exception fails the run, records `run_failed`, and re-raises the original exception. The event has the type of the exception and its [category](../tracing.md#error-categories) if the class is known, but not the message. The measured duration of the run is stored in `metadata["timing"]`. A graph that stops at an `interrupt()` completes the run. One observation handle cannot be reused.
 
 Closing an observation is idempotent. A closed handle cannot be consumed. If a running handle is closed, the AgentRun is cancelled and no synthetic terminal trace event is emitted. Async cancellation propagates `asyncio.CancelledError`, cancels the AgentRun, marks the handle inactive, and closes the async stream when it exposes `aclose()`. Terminal processing is guarded so completion/failure is not emitted twice.
 
@@ -123,7 +123,8 @@ Use the normal `TracingService` with `SQLiteStorageBackend` to persist the resul
 
 ## Limitations
 
-- `updates` exposes node state updates, not a universal node-start/end lifecycle. The adapter records the observable completion-like update only.
+- `updates` exposes node state updates, not a universal node-start/end lifecycle. The adapter records the observable completion-like update only. Its spans have no start, duration, or parent, and the node that failed is not named. The other modes create no spans.
+- Model calls, token usage, and costs are not recorded. For these, and for durations, observe the compiled graph with the [LangChain adapter](langchain.md) instead; see the [comparison](../tracing.md#what-each-integration-records).
 - `messages` exposes model message chunks and metadata when LangGraph emits them, but does not guarantee provider usage, request/response timing, or a separate LLM lifecycle for every model invocation.
 - Tool calls are retained inside state/message payloads when present; this adapter does not claim a reliable, separate tool lifecycle from the tested stream modes.
 - Nested graphs and parent-child relationships are preserved only when present in the emitted metadata/state. No private namespace or runtime structure is inspected.

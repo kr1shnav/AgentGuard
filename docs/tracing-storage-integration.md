@@ -42,7 +42,7 @@ Its `get_events`, `get_trace`, and `run_ids` methods return snapshots. It has no
 
 ### StorageBackend
 
-The protocol is the persistence boundary. It saves `AgentRun` and recorder-produced `TraceEvent` objects, retrieves runs/events/traces, lists run IDs, and deletes or clears history. Implementations must preserve the event's existing `id`, `run_id`, `sequence`, timestamp, event type, and payload. They must not generate sequences or reorder events.
+The protocol is the persistence boundary. It saves `AgentRun` and recorder-produced `TraceEvent` objects, retrieves runs/events/traces, lists run IDs, and deletes or clears history. The optional extension `QueryableStorage` adds [run queries](querying.md) and batched reading of events. Implementations must preserve the event's existing `id`, `run_id`, `sequence`, timestamp, event type, and payload. They must not generate sequences or reorder events.
 
 ### SQLiteStorageBackend
 
@@ -199,6 +199,6 @@ The existing dispatcher, recorder, and SQLite backend tests remain responsible f
 
 ## Future extension points
 
-Future work may add an explicitly idempotent storage operation, a reconciliation API, an async storage backend, batched trace persistence, or an outbox/journal when durability requirements justify it. PostgreSQL can implement the same `StorageBackend` contract. Queries, retention, export, and dashboard reads should remain downstream of the storage boundary.
+Future work may add an explicitly idempotent storage operation, a reconciliation API, an async storage backend, batched trace persistence, or an outbox/journal when durability requirements justify it. PostgreSQL can implement the same `StorageBackend` contract. Run queries are part of the storage boundary, and [export](export.md) and other [derived views](observability-architecture.md) read through it. Retention and dashboard reads should do the same.
 
 None of these extensions should move sequence assignment into storage, make the recorder import SQLAlchemy, or require framework-specific objects in the core.

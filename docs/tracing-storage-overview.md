@@ -33,6 +33,9 @@ The core domain models, lifecycle functions, recorder, dispatcher, and storage p
 | SQLite persistence for runs and events | Implemented |
 | Environment-aware storage configuration and factory | Implemented |
 | CLI run and trace inspection | Implemented |
+| [Spans, failures](tracing.md), and [metrics](metrics.md) derived from events | Implemented |
+| [Run queries](querying.md) and batched reading of events | Implemented |
+| [Export](export.md) as JSON and JSON Lines | Implemented |
 | LangGraph adapter and framework-specific event normalizer | Implemented for verified LangGraph 0.6.11 |
 | [LangChain adapter](integrations/langchain.md) and event normalizer | Implemented for `langchain-core>=1.7.5,<2.0` |
 | [OpenAI Agents SDK adapter](integrations/openai-agents.md) and event normalizer | Implemented for `openai-agents>=0.28,<0.31` |
@@ -40,7 +43,7 @@ The core domain models, lifecycle functions, recorder, dispatcher, and storage p
 | PostgreSQL or other server backend | Planned |
 | Async storage protocol | Planned |
 | Durable retry, reconciliation, and exactly-once semantics | Planned; not promised by the current design |
-| Dashboard, querying, retention, and export workflows | Planned |
+| Dashboard and retention | Planned |
 
 ## Run lifecycle
 
@@ -91,6 +94,8 @@ agentguard --database-url sqlite:///./agentguard.sqlite show-run RUN_ID
 agentguard --database-url sqlite:///./agentguard.sqlite show-trace RUN_ID
 ```
 
+`list-runs` also [filters and sorts](querying.md). `inspect-run`, `metrics`, and `export` show what is derived from the events; see [tracing](tracing.md), [metrics](metrics.md), and [export](export.md).
+
 The same commands can use `AGENTGUARD_DATABASE_URL`. Empty databases and empty traces are reported clearly. Unknown run IDs return a user-facing error and a non-zero exit code; unexpected storage failures retain diagnostic context without exposing an ordinary traceback as the command's normal output.
 
 ## Current limitations
@@ -99,9 +104,9 @@ The same commands can use `AGENTGUARD_DATABASE_URL`. Empty databases and empty t
 - The current storage protocol and SQLite backend are synchronous.
 - The recorder and storage write are separate operations; a process crash or storage failure can create temporary divergence.
 - There is no automatic retry, reconciliation API, outbox, or exactly-once guarantee.
-- SQLite currently persists runs and events; richer step and tool-call persistence and query filtering remain future work.
+- SQLite persists runs and events only. Spans and figures are derived when a run is read, so queries cannot filter by them.
 - The CLI is an inspection surface, not a dashboard or execution controller.
 
 ## Future extension points
 
-Future work can add adapters using public framework APIs, an idempotent/reconciliation policy, an async storage boundary, batched or journaled persistence, PostgreSQL, richer history queries, migrations, exports, and dashboard views. These extensions should preserve the current boundaries: recorder sequence ownership, framework-independent domain models, protocol-based storage, explicit resource lifecycle, and no private framework API or monkey-patching in core.
+Future work can add adapters using public framework APIs, an idempotent/reconciliation policy, an async storage boundary, batched or journaled persistence, PostgreSQL, migrations, an OpenTelemetry export, and dashboard views. These extensions should preserve the current boundaries: recorder sequence ownership, framework-independent domain models, protocol-based storage, explicit resource lifecycle, and no private framework API or monkey-patching in core.

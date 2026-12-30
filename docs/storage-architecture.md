@@ -4,7 +4,7 @@
 
 Storage is the durable boundary for AgentGuard execution history. It persists validated AgentGuard domain data produced by the core and `TraceRecorder`, then makes that history available to the CLI, dashboard, tests, and future reporting features. Storage is not responsible for observing frameworks, normalizing events, assigning recorder sequence numbers, or enforcing execution lifecycle transitions.
 
-This document defines the persistent storage architecture and the boundary implemented by the initial SQLite backend. Additional backends, migrations, and query features remain future work.
+This document defines the persistent storage architecture and the boundary implemented by the initial SQLite backend. That backend also implements [run queries](querying.md) and reading events in batches. Additional backends and migrations remain future work.
 
 ```mermaid
 flowchart LR
@@ -32,7 +32,7 @@ The storage layer owns:
 - Maintaining referential integrity and detecting storage-level conflicts or corruption.
 - Defining transaction boundaries for groups of related writes.
 - Translating backend failures into storage-specific errors at the storage boundary.
-- Supporting future queries such as run filtering, event-type filtering, time ranges, and regression-oriented history selection.
+- Answering queries for runs, such as by status, time range, failures, and tool. Filtering by arbitrary event types and regression-oriented selection are future work.
 
 The current SQLite backend implements the run and event portions of this boundary. Step and tool-call persistence remain part of the forward-compatible storage design and are not represented by SQLite tables yet.
 
@@ -63,14 +63,25 @@ Essential operations:
 | Save or upsert run | Persist an `AgentRun` and its current lifecycle state. The implementation must define whether repeated saves are idempotent by `AgentRun.id`. |
 | Append event | Persist one recorder-produced `TraceEvent`, preserving its identity and sequence. Duplicate handling must be explicit and must not silently renumber an event. |
 | Get run | Retrieve an `AgentRun` by ID, or report that it does not exist. |
-| Get events | Retrieve a run's events in recorder sequence order, optionally with future filters. |
+| Get events | Retrieve a run's events in recorder sequence order. |
 | Get trace | Retrieve a complete `Trace` projection for a run, including recorded steps and events where available. |
-| List run IDs | Support history discovery and pagination in a future implementation. |
+| List run IDs | Support history discovery. |
 | Clear/delete history | Remove one run's related records under a defined transaction, or provide an explicit retention/deletion operation. |
 
 `Save trace` can be useful as a convenience for importing a complete recorder snapshot, but it should delegate to the same run/event/step persistence rules rather than create a second consistency path. Step and tool-call save operations become essential when the recorder begins producing those records; they need not be separate public operations if a validated trace write is the chosen boundary.
 
-Transactions, filtering, pagination, and retention policies should be implemented behind this small interface. A generic query language, unit-of-work framework, or repository hierarchy is not required for the initial backend.
+### Optional extension: `QueryableStorage`
+
+`QueryableStorage` extends `StorageBackend` with two methods. It is separate, so that a backend without them remains valid; callers check with `isinstance`.
+
+| Method | Purpose |
+| --- | --- |
+| `query_runs(RunQuery) -> RunPage` | Filter, sort, and page runs. The page and the total come from one state |
+| `iter_events(run_id, after_sequence=-1, batch_size=500)` | Read a run's events in batches, without a lock in between |
+
+`SQLiteStorageBackend` implements both on the existing columns and JSON values. When it opens a database, it creates two indexes, on the start time of runs and on the run IDs of failed events, if that is possible without waiting. A read-only database, or one being written to, is used without them. Tables and columns are unchanged, so earlier versions can still use the database. The semantics and measurements are in [Finding runs](querying.md).
+
+Retention policies should be implemented behind this small interface. A generic query language, unit-of-work framework, or repository hierarchy is not required for the initial backend.
 
 ## Data ownership and relationships
 
@@ -142,10 +153,10 @@ SQLite is not a claim that it is the final deployment backend. The interface mus
 
 The centralized `StorageConfig` model provides the SQLite location without coupling callers to a backend constructor. Configuration resolution uses an explicit `database_url` or path first, then `AGENTGUARD_DATABASE_URL`, and finally the default path `~/.agentguard/agentguard.sqlite`. Unsupported URL schemes and malformed SQLite URLs are rejected during configuration; there is no silent fallback after an invalid value.
 
-`StorageConfig.in_memory()` is the explicit in-memory option for tests and development. The `create_storage_backend` factory accepts a `StorageConfig` and returns an independently managed `SQLiteStorageBackend`; it does not own global engines, sessions, or `TracingService` state. Callers remain responsible for closing the returned backend or using its context manager. PostgreSQL and CLI configuration are outside this milestone.
+`StorageConfig.in_memory()` is the explicit in-memory option for tests and development. The `create_storage_backend` factory accepts a `StorageConfig` and returns an independently managed `SQLiteStorageBackend`; it does not own global engines, sessions, or `TracingService` state. Callers remain responsible for closing the returned backend or using its context manager. The CLI uses the same configuration. PostgreSQL is not supported.
 
 ## Future extension strategy
 
-The initial storage implementation should start with one SQLite-backed adapter and focused tests for round trips, ordering, relationships, transactions, missing records, serialization, and failure translation. A PostgreSQL adapter can later implement the same conceptual interface with backend-appropriate connection pooling and transaction settings. JSON export/import may be added as a portability feature, not treated as the primary transactional store.
+The initial storage implementation should start with one SQLite-backed adapter and focused tests for round trips, ordering, relationships, transactions, missing records, serialization, and failure translation. A PostgreSQL adapter can later implement the same conceptual interface with backend-appropriate connection pooling and transaction settings. JSON [export](export.md) is implemented in the observability package as a portability feature, not as a store; importing an export into a database is not.
 
-Future extensions may add indexed queries by run status, agent name, event type, time range, source metadata, and regression-test identifiers; pagination; retention and archival; event deduplication; and read replicas. These additions must preserve the existing domain contracts and avoid making presentation consumers depend on backend-specific models. No extension should move framework knowledge or lifecycle logic into storage.
+Future extensions may add queries by event type and regression-test identifiers; retention and archival; event deduplication; and read replicas. These additions must preserve the existing domain contracts and avoid making presentation consumers depend on backend-specific models. No extension should move framework knowledge or lifecycle logic into storage.
