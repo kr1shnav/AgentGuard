@@ -219,6 +219,10 @@ class AsyncSQLiteStorageBackend:
                 f"and the outcome of {unknown} running writes is unknown"
             )
 
+    def _check_can_wait(self) -> None:
+        """Raise in the storage thread, where waiting for a write never ends."""
+        self._worker.check_can_wait()
+
     async def _wait(self, job: Job) -> Any:
         return await asyncio.wrap_future(self._worker.submit(job))
 

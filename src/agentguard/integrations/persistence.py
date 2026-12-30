@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import threading
 from collections.abc import Callable, Coroutine, Generator
 from dataclasses import dataclass
 from typing import Any, TypeAlias, TypeVar
@@ -34,6 +35,30 @@ class Wait:
 
 
 Steps: TypeAlias = Generator[Wait, Any, T]
+
+
+class Completion:
+    """The end of a run, for which other callers can wait."""
+
+    def __init__(self) -> None:
+        self._thread = threading.get_ident()
+        self._done: concurrent.futures.Future[None] = concurrent.futures.Future()
+
+    def finish(self) -> None:
+        self._done.set_result(None)
+
+    def wait(self) -> Steps[None]:
+        if not self._done.done():
+            yield Wait(self._block, self._await)
+
+    def _block(self) -> None:
+        # The other caller may be a coroutine in the event loop of this thread.
+        if self._thread != threading.get_ident():
+            self._done.result()
+
+    async def _await(self) -> None:
+        # Shielded, because cancelling the wrapper would cancel the future.
+        await asyncio.shield(asyncio.wrap_future(self._done))
 
 
 class RunWriter:
@@ -131,7 +156,8 @@ async def adrive(steps: Steps[T]) -> T:
     """Run ``steps``, awaiting each wait.
 
     A cancellation is raised after the last step, so that a run is not left
-    without its final state. The remaining waits then block.
+    without its final state. The remaining waits then block. An error of the
+    remaining steps becomes the cause of the cancellation and does not replace it.
     """
 
     def advance(function: Callable[[], Wait]) -> tuple[Wait | None, Any]:
@@ -144,9 +170,12 @@ async def adrive(steps: Steps[T]) -> T:
     while wait is not None:
         try:
             value = await wait.wait()
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as cancellation:
             pending = wait
-            _drive(steps, lambda: _resume(steps, pending))
+            try:
+                _drive(steps, lambda: _resume(steps, pending))
+            except Exception as error:
+                raise cancellation from error
             raise
         except Exception as error:
             failure = error
@@ -172,7 +201,8 @@ def _resumption(steps: Steps[Any], wait: Wait) -> Callable[[], Wait]:
 def _resume(steps: Steps[Any], wait: Wait) -> Wait:
     try:
         value = wait.block()
-    except Exception as error:
+    except BaseException as error:
+        # Also a KeyboardInterrupt, so that the steps can end the run.
         return steps.throw(error)
     return steps.send(value)
 

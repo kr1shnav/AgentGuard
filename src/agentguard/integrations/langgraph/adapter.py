@@ -28,6 +28,7 @@ from agentguard.integrations.langgraph.normalizer import (
 )
 from agentguard.integrations.persistence import (
     AnyTracingService,
+    Completion,
     Steps,
     adrive,
     check_service,
@@ -137,6 +138,7 @@ class LangGraphObservation:
         self._config = config
         self._run: AgentRun | None = None
         self._active = False
+        self._completion: Completion | None = None
         self._closed = False
         self._started = 0.0
         self._state_lock = threading.RLock()
@@ -242,10 +244,28 @@ class LangGraphObservation:
         """Store the final state of an active run, once."""
         with self._state_lock:
             run = self._run
-            if not self._active or run is None or run.status != RunStatus.RUNNING:
-                self._active = False
-                return
+            ending = self._active and run is not None and run.status == RunStatus.RUNNING
             self._active = False
+            if ending:
+                self._completion = Completion()
+            completion = self._completion
+        if completion is None:
+            return
+        if not ending:
+            yield from completion.wait()
+            return
+        try:
+            yield from self._write_end(run, finish, event_type, payload)
+        finally:
+            completion.finish()
+
+    def _write_end(
+        self,
+        run: AgentRun,
+        finish: Callable[[AgentRun], AgentRun],
+        event_type: EventType | None,
+        payload: dict[str, Any],
+    ) -> Steps[None]:
         try:
             self._run = finish(self._timed_run())
             yield from self._require_stored()

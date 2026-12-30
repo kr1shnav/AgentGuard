@@ -162,10 +162,18 @@ class AsyncTracingService:
     def settle_blocking(self, run_id: UUID | None = None) -> list[Exception]:
         """Block the calling thread until the submitted writes are finished.
 
-        For synchronous code which submits its writes. A write whose coroutine
-        was cancelled may need the event loop, which must not be blocked then.
+        For synchronous code which submits its writes. A cancelled
+        ``record_event`` is not waited for, because it needs an event loop which
+        may be blocked by this call; ``flush`` waits for it. In the thread of the
+        storage, where waiting would never end, an error is returned instead.
         """
-        self._barrier(run_id).result()
+        check_can_wait = getattr(self._storage, "_check_can_wait", None)
+        if check_can_wait is not None:
+            try:
+                check_can_wait()
+            except StorageError as error:
+                return [error, *self._take_failures(run_id)]
+        self._barrier(run_id, submitted_only=True).result()
         return self._take_failures(run_id)
 
     async def recover_run(self, run: AgentRun) -> RecoveryResult:
@@ -175,45 +183,61 @@ class AsyncTracingService:
         them. It can be repeated.
         """
         await self._wait(run.id)
+        # Taken before the events are read: later failures are not repaired here.
+        failures = self._take_failures(run.id)
+        try:
+            return await self._recover(run)
+        except BaseException:
+            if failures:
+                with self._lock:
+                    self._writes.setdefault(run.id, _Writes()).failures[:0] = failures
+            raise
+
+    async def _recover(self, run: AgentRun) -> RecoveryResult:
         await self._storage.save_run(run)
         try:
             recorded = self._recorder.get_events(run.id)
         except TraceNotFoundError:
             recorded = ()
-        stored = {event.sequence: event.id for event in await self._storage.get_events(run.id)}
+        stored = await self._stored_ids(run.id)
         missing = [event for event in recorded if event.sequence not in stored]
-        rejected = await self._store_missing(missing)
-        self._take_failures(run.id)
+        recovered, failed = await self._store_missing(missing)
+        if failed:
+            # Another recovery, or the event's own write, may have been faster.
+            stored = await self._stored_ids(run.id)
         return RecoveryResult(
-            recovered=len(missing) - len(rejected),
+            recovered=recovered,
             conflicts=tuple(
                 event.sequence
                 for event in recorded
                 if stored.get(event.sequence, event.id) != event.id
             ),
-            rejected=rejected,
+            rejected=tuple(sequence for sequence in failed if sequence not in stored),
         )
 
-    async def _store_missing(self, events: list[TraceEvent]) -> tuple[int, ...]:
-        """Store events, and return the sequences of those which cannot be stored."""
+    async def _store_missing(self, events: list[TraceEvent]) -> tuple[int, list[int]]:
+        """Store events, and return their number and the sequences of the others."""
         if not events:
-            return ()
+            return 0, []
         try:
             await self._storage.save_events(events)
-            return ()
+            return len(events), []
         except (TransientStorageError, StorageClosedError):
             raise
         except StorageError:
             pass  # At least one of them is invalid, which must not cost the others.
-        rejected = []
+        failed = []
         for event in events:
             try:
                 await self._storage.save_event(event)
             except (TransientStorageError, StorageClosedError):
                 raise
             except StorageError:
-                rejected.append(event.sequence)
-        return tuple(rejected)
+                failed.append(event.sequence)
+        return len(events) - len(failed), failed
+
+    async def _stored_ids(self, run_id: UUID) -> dict[int, UUID]:
+        return {event.sequence: event.id for event in await self._storage.get_events(run_id)}
 
     async def _save(self, run: AgentRun) -> AgentRun:
         await self._store(run.id, self._storage.save_run(run))
@@ -239,13 +263,16 @@ class AsyncTracingService:
         future.add_done_callback(lambda done: self._on_done(run_id, done))
 
     def _on_done(self, run_id: UUID, future: _AnyFuture) -> None:
-        error = None if future.cancelled() else future.exception()
-        if future.cancelled() or not isinstance(error, Exception | None):
+        interrupted = not future.done() or future.cancelled()
+        error = None if interrupted else future.exception()
+        if interrupted or not isinstance(error, Exception | None):
             error = StorageError("the write was interrupted")
         finished = []
         with self._lock:
-            writes = self._writes[run_id]
-            writes.pending.discard(future)
+            writes = self._writes.get(run_id)
+            if writes is None or future not in writes.pending:
+                return
+            writes.pending.remove(future)
             if error is not None:
                 writes.failures.append(error)
             self._forget_if_done(run_id, writes)
@@ -257,11 +284,15 @@ class AsyncTracingService:
         for waiter in finished:
             waiter.set_result(None)
 
-    def _barrier(self, run_id: UUID | None) -> concurrent.futures.Future[None]:
+    def _barrier(
+        self, run_id: UUID | None, *, submitted_only: bool = False
+    ) -> concurrent.futures.Future[None]:
         """Return a future for the end of the writes submitted so far.
 
         It completes after their failures were noted, unlike their own futures.
+        Those which need an event loop are excluded by ``submitted_only``.
         """
+        self._end_abandoned(run_id)
         waiter: concurrent.futures.Future[None] = concurrent.futures.Future()
         with self._lock:
             if run_id is None:
@@ -269,11 +300,26 @@ class AsyncTracingService:
             else:
                 writes = self._writes.get(run_id)
                 pending = set(writes.pending) if writes else set()
+            if submitted_only:
+                pending = {each for each in pending if _loop_of(each) is None}
             if pending:
                 self._barriers.append((pending, waiter))
                 return waiter
         waiter.set_result(None)
         return waiter
+
+    def _end_abandoned(self, run_id: UUID | None) -> None:
+        """Note the writes as failed whose event loop was closed before their end."""
+        with self._lock:
+            abandoned = [
+                (each, future)
+                for each in (list(self._writes) if run_id is None else [run_id])
+                if (writes := self._writes.get(each)) is not None
+                for future in writes.pending
+                if (loop := _loop_of(future)) is not None and loop.is_closed()
+            ]
+        for each, future in abandoned:
+            self._on_done(each, future)
 
     async def _wait(self, run_id: UUID | None) -> None:
         # Shielded, because cancelling the wrapper would cancel the barrier.
@@ -293,3 +339,8 @@ class AsyncTracingService:
     def _forget_if_done(self, run_id: UUID, writes: _Writes) -> None:
         if not writes.pending and not writes.failures:
             self._writes.pop(run_id, None)
+
+
+def _loop_of(future: _AnyFuture) -> asyncio.AbstractEventLoop | None:
+    """Return the event loop without which the write cannot finish."""
+    return future.get_loop() if isinstance(future, asyncio.Future) else None

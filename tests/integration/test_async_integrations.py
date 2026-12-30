@@ -516,3 +516,30 @@ def test_stored_run_id_is_refused(execute, path, framework) -> None:
         return execution
 
     assert stored(path, execute(scenario))[0].status is RunStatus.COMPLETED
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
+def test_closing_waits_for_a_run_that_is_ending(execute, locked, path, framework) -> None:
+    async def scenario(service):
+        execution = Execution(framework, service)
+        writer = execution.handle._writer
+        complete = writer.complete_run
+        ending = asyncio.Event()
+
+        def noticed(run):
+            unlocks.append(locked())
+            ending.set()
+            return complete(run)
+
+        unlocks = []
+        writer.complete_run = noticed
+        task = asyncio.create_task(execution.arun())
+        await ending.wait()
+        threading.Timer(0.1, unlocks[0]).start()
+        await execution.handle.aclose()
+        run, events = stored(path, execution)
+        assert run.status is RunStatus.COMPLETED
+        assert events[-1] == "run_completed"
+        await task
+
+    execute(scenario)

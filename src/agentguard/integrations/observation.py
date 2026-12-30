@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import logging
 import threading
 import time
@@ -14,13 +13,13 @@ from typing import Any, TypeVar
 from uuid import UUID
 
 from agentguard.core.enums import EventType, RunStatus
-from agentguard.core.lifecycle import start_run
+from agentguard.core.lifecycle import cancel_run, complete_run, fail_run, start_run
 from agentguard.core.models import AgentRun, TraceEvent
 from agentguard.integrations.exceptions import AdapterError, ObservationError
 from agentguard.integrations.persistence import (
     AnyTracingService,
+    Completion,
     Steps,
-    Wait,
     adrive,
     create_run_writer,
     drive,
@@ -31,6 +30,11 @@ from agentguard.storage.exceptions import StorageNotFoundError
 T = TypeVar("T")
 _LOGGER = logging.getLogger(__name__)
 _FAILURE_POLICIES = frozenset({"raise", "warn"})
+_ENDINGS = {
+    RunStatus.COMPLETED: complete_run,
+    RunStatus.FAILED: fail_run,
+    RunStatus.CANCELLED: cancel_run,
+}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -80,8 +84,7 @@ class RunObservation:
         self._starting = False
         self._active = False
         self._closed = False
-        self._finisher: int | None = None
-        self._finished: concurrent.futures.Future[None] = concurrent.futures.Future()
+        self._completion: Completion | None = None
         self._failures: list[Exception] = []
         self._anomaly_count = 0
         self._late_event_count = 0
@@ -104,7 +107,8 @@ class RunObservation:
     def recorded_run(self) -> AgentRun | None:
         """Return the run as it was last written, or ``None`` before the start.
 
-        After a storage failure, pass it to ``AsyncTracingService.recover_run``.
+        This includes a final state which the storage refused. After a storage failure,
+        pass it to ``AsyncTracingService.recover_run``.
         """
         return self._run
 
@@ -168,7 +172,13 @@ class RunObservation:
                 )
             )
             self._writer.start_run(run)
-            yield from self._require_stored()
+            try:
+                yield from self._require_stored()
+            except (KeyboardInterrupt, SystemExit):
+                # The run can be stored, but nothing will be executed.
+                with suppress(Exception):
+                    self._run = self._writer.fail_run(run)
+                raise
             try:
                 self._record_lifecycle(EventType.RUN_STARTED)
                 yield from self._require_stored()
@@ -240,18 +250,24 @@ class RunObservation:
             ending = self._active
             if ending:
                 self._active = False
-                self._finisher = threading.get_ident()
+                self._completion = Completion()
                 timing = {"duration_seconds": time.perf_counter() - self._started}
                 self._before_finish()
                 incomplete_steps = self._incomplete_steps()
-            finisher = self._finisher
+            completion = self._completion
         if not ending:
-            if finisher is not None and not self._finished.done():
-                yield Wait(lambda: self._wait_for(finisher), self._wait_for_finish)
+            if completion is not None:
+                yield from completion.wait()
             return False
+        assert completion is not None
+        interruption: BaseException | None = None
         try:
             # The failures of all events have to be known for the summary.
-            yield from self._collect_failures()
+            try:
+                yield from self._collect_failures()
+            except (KeyboardInterrupt, SystemExit) as error:
+                # Only the wait is given up; the final state is still submitted.
+                interruption = error
             assert self._run is not None
             with self._lock:
                 summary = {
@@ -270,6 +286,8 @@ class RunObservation:
                 else:
                     self._run = self._writer.cancel_run(run)
             except Exception as failure:
+                # Recovery must not store an ended run as running.
+                self._run = _ENDINGS[status](run)
                 self._on_failure(failure)
             try:
                 if status is RunStatus.COMPLETED:
@@ -278,22 +296,16 @@ class RunObservation:
                     self._record_lifecycle(EventType.RUN_FAILED, **payload)
             except Exception as failure:
                 self._on_failure(failure)
+            if interruption is not None:
+                raise interruption
             yield from self._collect_failures()
         finally:
-            self._finished.set_result(None)
+            completion.finish()
         return True
 
     def _collect_failures(self) -> Steps[None]:
         for failure in (yield from self._writer.settle()):
             self._on_failure(failure)
-
-    def _wait_for(self, finisher: int) -> None:
-        # The other call may be a coroutine in the event loop of this thread.
-        if finisher != threading.get_ident():
-            self._finished.result()
-
-    async def _wait_for_finish(self) -> None:
-        await asyncio.shield(asyncio.wrap_future(self._finished))
 
     def _raise_failures(self, result: Any = None) -> None:
         failures = self.failures
