@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from agentguard.core.enums import ErrorCategory, RunStatus
-from agentguard.observability.trace import ErrorInfo, RunTrace, Span, SpanKind, SpanStatus
+from agentguard.observability.trace import ErrorInfo, RunTrace, SpanKind, SpanStatus
 
 
 class Failure(BaseModel):
@@ -83,7 +83,9 @@ def diagnose(trace: RunTrace) -> FailureReport:
     failures: list[Failure] = []
     # Spans below which the execution is known to have continued.
     recovered: set[UUID] = set()
-    for _, span in trace.walk():
+    path: list[str] = []
+    for depth, span in trace.walk():
+        path[depth:] = [span.name or span.kind.value]
         parent = trace.parent(span)
         if (
             span.handled
@@ -100,7 +102,7 @@ def diagnose(trace: RunTrace) -> FailureReport:
                     name=span.name,
                     agent=span.agent,
                     framework=span.framework,
-                    path=_path(trace, span),
+                    path=tuple(path),
                     error=span.error,
                     category=_category(span.error),
                     handled=span.handled,
@@ -124,11 +126,6 @@ def diagnose(trace: RunTrace) -> FailureReport:
             span.id for span in trace.spans if unfinished and span.status is SpanStatus.INCOMPLETE
         ),
     )
-
-
-def _path(trace: RunTrace, span: Span) -> tuple[str, ...]:
-    spans = [span, *trace.ancestors(span)]
-    return tuple(item.name or item.kind.value for item in reversed(spans))
 
 
 def _category(error: ErrorInfo | None) -> ErrorCategory:

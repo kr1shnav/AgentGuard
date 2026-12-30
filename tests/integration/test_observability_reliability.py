@@ -493,6 +493,28 @@ def test_large_trace(path) -> None:
             tracemalloc.stop()
 
 
+def test_deep_chain_of_failures_is_diagnosed_quickly() -> None:
+    run = AgentRun(agent_name="a", status="failed")
+    steps = [uuid4() for _ in range(4000)]
+    events = [
+        new_event(
+            run.id,
+            "step_failed",
+            step,
+            sequence=number + 1,
+            name=str(number),
+            parent_step_id=str(steps[number - 1]) if number else None,
+        )
+        for number, step in enumerate(steps)
+    ]
+    trace = build_trace(run, events)
+    start = time.perf_counter()
+    report = diagnose(trace)
+    assert time.perf_counter() - start < 4
+    (origin,) = report.origins
+    assert origin.path == tuple(map(str, range(4000)))
+
+
 # Random histories
 
 JUNK = (None, True, -1, 0, 1.5, 10**25, "", "x", "é\u2028\0", [], [1], {}, {"name": 5})
