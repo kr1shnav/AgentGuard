@@ -137,6 +137,11 @@ def normalize_callback_event(
         key = "input" if kind.is_start else "output" if kind.is_terminal else "data"
         payload[key] = to_json(event.data)
 
+    if capture_io and kind in (CallbackKind.CHAIN_END, CallbackKind.CHAIN_ERROR):
+        inputs = _get(event.extra, "inputs")
+        if inputs is not None:
+            payload["input"] = to_json(inputs)
+
     if kind is CallbackKind.TOOL_END and _is_error_message(event.data):
         event_type = EventType.TOOL_FAILED
         payload["handled"] = True

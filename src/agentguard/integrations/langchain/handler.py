@@ -30,7 +30,8 @@ if TYPE_CHECKING:
     from tenacity import RetryCallState
 
 _LOGGER = logging.getLogger(__name__)
-_EXTRA_FIELDS = ("invocation_params", "tool_call_id")
+# LangChain passes a streamed chain's input as ``inputs`` when the chain ends.
+_EXTRA_FIELDS = ("invocation_params", "tool_call_id", "inputs")
 
 
 class AgentGuardCallbackHandler(BaseCallbackHandler):

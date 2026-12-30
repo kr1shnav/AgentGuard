@@ -61,7 +61,8 @@ class LangChainCallbackEvent:
     """One callback as received, before normalization.
 
     ``data`` is the input, output, exception, or custom data, depending on
-    ``kind``. ``extra`` holds ``invocation_params`` and ``tool_call_id``. Both
+    ``kind``. ``extra`` holds ``invocation_params``, ``tool_call_id``, and the
+    ``inputs`` of a streamed chain, which are known only at its end. Both fields
     can contain sensitive values and are therefore excluded from ``repr``.
     """
 

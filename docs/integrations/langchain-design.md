@@ -45,6 +45,7 @@ Dispatch semantics are largely undocumented upstream. These points come from exp
 | With `run_inline=False`, async dispatch can deliver a start after cancellation | The handler sets `run_inline=True` |
 | An exception raised by a handler with `raise_error=True` enters the user's execution, where retries or fallbacks may catch it | The handler sets `raise_error=False` and never raises `Exception`; failures are surfaced after execution |
 | Retrievers do not report cancellation; a parallel sibling may finish after its root | Unfinished steps are tracked and reported |
+| A streamed chain starts with the placeholder input `{"input": ""}` and reports its input when it ends | The input is also stored on `step_completed` or `step_failed` |
 | `name` is absent from most end and error callbacks | The observation completes it from the matching start |
 
 ## Identity and relationships

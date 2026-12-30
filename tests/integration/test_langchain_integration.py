@@ -529,3 +529,17 @@ def test_model_observed_in_a_node_still_streams_tokens(traces) -> None:
     chunks = builder.compile().stream({"messages": [("user", "hi")]}, stream_mode="messages")
 
     assert [chunk.content for chunk, _ in chunks if chunk.content] == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize("capture_io", [True, False])
+def test_streamed_chains_record_their_input_when_they_end(traces, capture_io) -> None:
+    first = RunnableLambda(lambda value: value + 1, name="first")
+    second = RunnableLambda(lambda value: value * 2, name="second")
+    handle, run_id = traces.observe(first | second, capture_io=capture_io)
+
+    assert list(handle.stream(3)) == [8]
+
+    ended = [e for e in traces.events(run_id) if e.event_type == EventType.STEP_COMPLETED]
+    inputs = {event.payload["name"]: event.payload.get("input") for event in ended}
+    expected = {"RunnableSequence": 3, "first": 3, "second": 4}
+    assert inputs == (expected if capture_io else dict.fromkeys(expected))
