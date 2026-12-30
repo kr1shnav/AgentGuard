@@ -47,6 +47,8 @@ _USAGE_COUNTS = ("requests", "input_tokens", "output_tokens", "total_tokens")
 _USAGE_DETAILS = ("input_tokens_details", "output_tokens_details")
 
 _ENCRYPTED_KEYS = frozenset({"encrypted_content"})
+# Hosted MCP tools appear in model input and output with their configuration.
+_MCP_CREDENTIALS = frozenset({"authorization", "headers"})
 _BINARY_KEYS = frozenset({"file_data", "b64_json", "partial_image_b64"})
 # Objects whose value under a generic key is binary or encrypted: type -> (key, marker).
 _TYPED_CONTENT = {
@@ -75,7 +77,8 @@ def normalize_agents_event(
     Invalid identity raises ``OpenAIAgentsNormalizationError``. Other fields of
     an unexpected type are named in ``payload["malformed"]``. When ``capture_io``
     is false, inputs, outputs, and error messages are omitted. Encrypted and
-    inline binary content is always replaced by a marker.
+    inline binary content in structured fields is replaced by a marker, and
+    credentials of hosted MCP tools are redacted.
     """
     _validate_identity(event, run_id)
     malformed: list[str] = []
@@ -246,7 +249,9 @@ def _omit(value: Any, parent_key: str | None = None) -> Any:
         typed_key, typed_marker = "data", "binary"
     result: dict[str, Any] = {}
     for key, item in value.items():
-        if type(item) is not str or not item:
+        if kind == "mcp" and key in _MCP_CREDENTIALS and item:
+            result[key] = "[redacted]"
+        elif type(item) is not str or not item:
             result[key] = _omit(item, key)
         elif key in _ENCRYPTED_KEYS:
             result[key] = _marker("encrypted", item)

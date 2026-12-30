@@ -217,6 +217,25 @@ def test_encrypted_and_binary_content_is_omitted(
     assert omitted == {"__omitted__": marker, "length": len(SECRET)}
 
 
+def test_credentials_of_hosted_mcp_tools_are_redacted() -> None:
+    tool = {
+        "type": "mcp",
+        "server_label": "docs",
+        "authorization": SECRET,
+        "headers": {"X-Key": SECRET},
+    }
+    content = [{"type": "tool_search_output", "tools": [tool]}]
+    stored = payload(input=content, output=content)
+    assert SECRET not in str(stored)
+    for field in ("input", "output"):
+        assert stored[field][0]["tools"][0] == {
+            "type": "mcp",
+            "server_label": "docs",
+            "authorization": "[redacted]",
+            "headers": "[redacted]",
+        }
+
+
 def test_audio_and_data_urls_are_omitted() -> None:
     url = "data:image/png;base64,AAAA"
     result = payload(

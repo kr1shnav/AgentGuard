@@ -150,7 +150,8 @@ As for LangChain. Observers never raise into the SDK. Failures to normalize or p
 
 - Payloads are built field by field. Contexts, agents, tools, `RunConfig`, and `ModelSettings` are never serialized: they can hold API keys, headers, and application objects. Trace metadata and span API keys are not read.
 - `capture_io=False` omits prompts, inputs, outputs, custom span data, and error messages.
-- Encrypted reasoning and inline binary data are always replaced by a marker.
+- The `authorization` and `headers` of hosted MCP tools, which can appear in model input and output, are redacted.
+- Encrypted reasoning, and binary data in the structured fields of the SDK, are replaced by a marker; binary data embedded in text, such as JSON or an exception message, is not.
 - Keys which look like credentials are redacted in custom span data.
 
 The SDK's own export is separate. It sends traces to OpenAI by default when an API key is available, and the adapter neither enables nor disables it. It does not open traces, replace processors, or change `RunConfig`. An application can remove the exporter with `set_trace_processors([])` at startup without affecting AgentGuard, unlike disabling tracing. Conversely, the SDK's `trace_include_sensitive_data` does not limit what hooks deliver to AgentGuard; `capture_io` does.

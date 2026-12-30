@@ -495,7 +495,7 @@ There are two separate destinations for your data.
 - token usage, tool call IDs, trace and span IDs, and exception types;
 - the run metadata: framework, SDK version, and the observation summary.
 
-Do not put secrets in names. In custom span data, values are replaced with `"[redacted]"` when their key looks like a credential, such as `api_key` or `password`. Inputs, outputs, and error messages are not redacted. Encrypted reasoning and inline binary data are replaced by a marker. Contexts, `RunConfig`, `ModelSettings`, and trace metadata are not stored. Nothing is encrypted, so protect the database file.
+Do not put secrets in names. In custom span data, values are replaced with `"[redacted]"` when their key looks like a credential, such as `api_key` or `password`. Inputs, outputs, and error messages are not redacted, except for the `authorization` and `headers` of hosted MCP tools. Encrypted reasoning, and binary data in the structured fields of the SDK, are replaced by a marker; binary data embedded in text, such as JSON or an exception message, is not. Contexts, `RunConfig`, `ModelSettings`, and trace metadata are not stored. Nothing is encrypted, so protect the database file.
 
 **The SDK itself** sends traces to OpenAI. This is independent of AgentGuard and on by default whenever an API key is available, even if your agents use another provider's model. AgentGuard neither enables nor disables it. To turn it off:
 
