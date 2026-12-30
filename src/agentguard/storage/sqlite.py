@@ -6,7 +6,7 @@ import json
 import logging
 import math
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
@@ -162,17 +162,7 @@ class SQLiteStorageBackend:
         """Insert or update a run in one transaction."""
         with self._lock:
             try:
-                values = self._run_values(run)
-                with self._engine.begin() as connection:
-                    existing = connection.execute(
-                        select(self._runs.c.id).where(self._runs.c.id == values["id"])
-                    ).first()
-                    if existing is None:
-                        connection.execute(insert(self._runs).values(values))
-                    else:
-                        connection.execute(
-                            update(self._runs).where(self._runs.c.id == values["id"]).values(values)
-                        )
+                self._write_rows([self._run_values(run)], [])
             except (SQLAlchemyError, TypeError, ValueError) as exc:
                 raise _storage_error(f"failed to save run {run.id}", exc) from exc
 
@@ -180,20 +170,44 @@ class SQLiteStorageBackend:
         """Insert one event without changing its recorder-assigned sequence."""
         with self._lock:
             try:
-                values = self._event_values(event)
-                with self._engine.begin() as connection:
-                    if (
-                        connection.execute(
-                            select(self._runs.c.id).where(self._runs.c.id == values["run_id"])
-                        ).first()
-                        is None
-                    ):
-                        raise StorageNotFoundError(f"run {event.run_id} is not stored")
-                    connection.execute(insert(self._events).values(values))
-            except StorageNotFoundError:
-                raise
+                self._write_rows([], [self._event_values(event)])
             except (SQLAlchemyError, TypeError, ValueError) as exc:
                 raise _storage_error(f"failed to save event {event.id}", exc) from exc
+
+    def save_events(self, events: Iterable[TraceEvent]) -> None:
+        """Insert events in one transaction: all of them, or none.
+
+        This is much faster than saving them one by one.
+        """
+        with self._lock:
+            try:
+                rows = [self._event_values(event) for event in events]
+                self._write_rows([], rows)
+            except (SQLAlchemyError, TypeError, ValueError) as exc:
+                raise _storage_error("failed to save events", exc) from exc
+
+    def _write_rows(
+        self, runs: Iterable[Mapping[str, Any]], events: Sequence[dict[str, Any]]
+    ) -> None:
+        """Write rows in one transaction, runs before events."""
+        with self._engine.begin() as connection:
+            # Taking the write lock first makes the checks and the writes atomic.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            for values in runs:
+                existing = connection.execute(
+                    select(self._runs.c.id).where(self._runs.c.id == values["id"])
+                ).first()
+                if existing is None:
+                    connection.execute(insert(self._runs).values(values))
+                else:
+                    connection.execute(
+                        update(self._runs).where(self._runs.c.id == values["id"]).values(values)
+                    )
+            for run_id in dict.fromkeys(values["run_id"] for values in events):
+                if not self._run_exists(connection, run_id):
+                    raise StorageNotFoundError(f"run {run_id} is not stored")
+            if events:
+                connection.execute(insert(self._events), events)
 
     def get_run(self, run_id: UUID) -> AgentRun:
         """Return a newly materialized run snapshot."""
@@ -358,7 +372,7 @@ class SQLiteStorageBackend:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def _run_exists(self, connection: Any, run_id: UUID) -> bool:
+    def _run_exists(self, connection: Any, run_id: UUID | str) -> bool:
         return (
             connection.execute(
                 select(self._runs.c.id).where(self._runs.c.id == str(run_id))
