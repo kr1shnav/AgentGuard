@@ -73,11 +73,15 @@ def timeout_run(run: AgentRun, *, timestamp: datetime | None = None) -> AgentRun
 
 
 def _finish_run(run: AgentRun, status: RunStatus, timestamp: datetime | None) -> AgentRun:
+    finished_at = _timestamp(timestamp)
+    if timestamp is None and run.started_at is not None and finished_at < run.started_at:
+        # The clock was set back. The end is unknown, but the run did end.
+        finished_at = None
     return _transition(
         run,
         allowed_from={RunStatus.RUNNING},
         current_status=run.status,
-        updates={"status": status, "finished_at": _timestamp(timestamp)},
+        updates={"status": status, "finished_at": finished_at},
     )
 
 

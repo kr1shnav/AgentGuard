@@ -25,7 +25,9 @@ import agentguard
 from agentguard.core import lifecycle
 from agentguard.core.enums import EventType, RunStatus
 from agentguard.core.models import AgentRun, TraceEvent
+from agentguard.integrations.langgraph import LangGraphAdapter
 from agentguard.observability import (
+    DurationSource,
     ExportFormat,
     IssueCode,
     SpanStatus,
@@ -327,6 +329,32 @@ def test_an_event_cannot_be_stored_twice(path) -> None:
 
 
 # Runs which start or end badly
+
+
+@pytest.mark.parametrize("framework", ["langgraph", "langchain"])
+def test_run_ends_although_the_clock_was_set_back(monkeypatch, framework) -> None:
+    hours = count()
+    monkeypatch.setattr(lifecycle, "_utc_now", lambda: T0 - timedelta(hours=next(hours)))
+    run_id = uuid4()
+    with SQLiteStorageBackend() as storage:
+        service = TracingService(storage, TraceRecorder())
+        if framework == "langgraph":
+
+            class Graph:
+                def stream(self, value, **_):
+                    yield {"node": value}
+
+            LangGraphAdapter(service).observe(Graph(), run_id=run_id).consume({})
+        else:
+            runnables = pytest.importorskip("langchain_core.runnables")
+            from agentguard.integrations.langchain import LangChainAdapter
+
+            work = runnables.RunnableLambda(lambda value: value)
+            LangChainAdapter(service).observe(work, run_id=run_id).invoke(1)
+        trace = load_trace(storage, run_id)
+        assert trace.run.status is RunStatus.COMPLETED
+        assert trace.run_duration.source is DurationSource.MEASURED
+        assert trace.issues == ()
 
 
 # Size
