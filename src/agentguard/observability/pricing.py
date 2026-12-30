@@ -46,10 +46,16 @@ def _iso_date(value: Any) -> Any:
         raise ValueError("must be a date such as 2026-01-31") from None
 
 
+def format_amount(value: Decimal) -> str:
+    """Write an amount exactly, without an exponent or trailing zeros."""
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 Amount = Annotated[
     Decimal,
     Field(ge=0, allow_inf_nan=False),
-    PlainSerializer(lambda value: format(value, "f"), return_type=str, when_used="json"),
+    PlainSerializer(format_amount, return_type=str, when_used="json"),
 ]
 """An exact, non-negative amount of money, written to JSON as a string."""
 
@@ -265,4 +271,5 @@ __all__ = [
     "PricingTable",
     "ReportedCost",
     "estimate_cost",
+    "format_amount",
 ]
