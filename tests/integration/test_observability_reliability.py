@@ -331,6 +331,25 @@ def test_an_event_cannot_be_stored_twice(path) -> None:
 # Runs which start or end badly
 
 
+def test_run_whose_start_was_not_recorded_has_no_invented_duration() -> None:
+    class Failing(TracingService):
+        def record_event(self, event):
+            if event.event_type == EventType.RUN_STARTED:
+                raise StorageError("locked")
+            return super().record_event(event)
+
+    run_id = uuid4()
+    with SQLiteStorageBackend() as storage:
+        adapter = LangGraphAdapter(Failing(storage, TraceRecorder()))
+        before = time.perf_counter()
+        with pytest.raises(StorageError):
+            adapter.observe(object(), run_id=run_id).consume({})
+        elapsed = time.perf_counter() - before
+        trace = load_trace(storage, run_id)
+        assert trace.run.status is RunStatus.FAILED
+        assert trace.run_duration.seconds <= elapsed
+
+
 @pytest.mark.parametrize("framework", ["langgraph", "langchain"])
 def test_run_ends_although_the_clock_was_set_back(monkeypatch, framework) -> None:
     hours = count()

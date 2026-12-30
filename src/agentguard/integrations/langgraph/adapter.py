@@ -232,10 +232,10 @@ class LangGraphObservation:
                 metadata={"framework": "langgraph"},
             )
             self._run = start_run(run)
+            self._started = time.perf_counter()
             self._active = True
         self._service.start_run(self._run)
         self._service.record_event(self._lifecycle_event(EventType.RUN_STARTED))
-        self._started = time.perf_counter()
 
     def _timed_run(self) -> AgentRun:
         """Return the run with its duration measured by a monotonic clock."""
