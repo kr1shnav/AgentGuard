@@ -203,7 +203,10 @@ class OpenAIAgentsObservation(RunObservation):
         """End a run whose stream ended without an exception."""
         payload = _interruption(result)
         assert self._capture is not None
-        if payload or result.final_output is not None or self._capture.final_output_seen:
+        # An agent ends before its output guardrails, during which it can be stopped.
+        task = result.run_loop_task
+        answered = self._capture.final_output_seen and not (task and task.cancelled())
+        if payload or result.final_output is not None or answered:
             self._finish_success(result, **payload)
         else:
             # Only a stopped stream ends without an exception or an answer.
@@ -211,10 +214,17 @@ class OpenAIAgentsObservation(RunObservation):
 
     def _finish_abandoned(self, result: Any) -> None:
         """End the run when the execution behind an abandoned stream ends."""
+        from agents import InputGuardrailTripwireTriggered
+
         task = result.run_loop_task
 
         def ended(task: asyncio.Task[Any]) -> None:
             error = asyncio.CancelledError() if task.cancelled() else task.exception()
+            if error is None:
+                # A trip after the answer is raised only to the consumer.
+                for verdict in result.input_guardrail_results:
+                    if verdict.output.tripwire_triggered:
+                        error = InputGuardrailTripwireTriggered(verdict)
             if error is not None:
                 self._finish_error(error)
                 return
@@ -277,7 +287,9 @@ class ObservedStream:
                 async for event in source:
                     yield event
             finally:
-                await source.aclose()
+                # An event loop which shuts down closes the source itself.
+                if not source.ag_running:
+                    await source.aclose()
         except GeneratorExit:
             self._observation._finish_abandoned(self.result)
             raise
