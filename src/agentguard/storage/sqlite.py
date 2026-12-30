@@ -7,10 +7,11 @@ import logging
 import math
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from sqlalchemy import (
@@ -50,10 +51,30 @@ _TRANSIENT_CODES = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
 
 def _storage_error(message: str, cause: Exception) -> StorageError:
     """Map a failure to the public exception that tells whether to try again."""
-    code = getattr(getattr(cause, "orig", None), "sqlite_errorcode", None)
-    if code is not None and code & 0xFF in _TRANSIENT_CODES:
+    if _is_transient(cause):
         return TransientStorageError(f"{message}: the database is locked")
     return StorageError(message)
+
+
+def _is_transient(cause: Exception) -> bool:
+    code = getattr(getattr(cause, "orig", None), "sqlite_errorcode", None)
+    return code is not None and code & 0xFF in _TRANSIENT_CODES
+
+
+class _Write(NamedTuple):
+    """Rows that are stored together or not at all, and the message if they are not."""
+
+    message: str
+    runs: Sequence[dict[str, Any]]
+    events: Sequence[dict[str, Any]]
+
+    def error(self, cause: Exception) -> Exception:
+        """Return the exception with which the synchronous method would fail."""
+        if not isinstance(cause, (SQLAlchemyError, TypeError, ValueError)):
+            return cause
+        error = _storage_error(self.message, cause)
+        error.__cause__ = cause
+        return error
 
 
 class SQLiteStorageBackend:
@@ -190,24 +211,80 @@ class SQLiteStorageBackend:
         self, runs: Iterable[Mapping[str, Any]], events: Sequence[dict[str, Any]]
     ) -> None:
         """Write rows in one transaction, runs before events."""
+        with self._write_transaction() as connection:
+            self._insert_rows(connection, runs, events)
+
+    @contextmanager
+    def _write_transaction(self) -> Iterator[Any]:
         with self._engine.begin() as connection:
             # Taking the write lock first makes the checks and the writes atomic.
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-            for values in runs:
-                existing = connection.execute(
-                    select(self._runs.c.id).where(self._runs.c.id == values["id"])
-                ).first()
-                if existing is None:
-                    connection.execute(insert(self._runs).values(values))
-                else:
-                    connection.execute(
-                        update(self._runs).where(self._runs.c.id == values["id"]).values(values)
-                    )
-            for run_id in dict.fromkeys(values["run_id"] for values in events):
-                if not self._run_exists(connection, run_id):
-                    raise StorageNotFoundError(f"run {run_id} is not stored")
-            if events:
-                connection.execute(insert(self._events), events)
+            yield connection
+
+    def _insert_rows(
+        self,
+        connection: Any,
+        runs: Iterable[Mapping[str, Any]],
+        events: Sequence[dict[str, Any]],
+    ) -> None:
+        for values in runs:
+            existing = connection.execute(
+                select(self._runs.c.id).where(self._runs.c.id == values["id"])
+            ).first()
+            if existing is None:
+                connection.execute(insert(self._runs).values(values))
+            else:
+                connection.execute(
+                    update(self._runs).where(self._runs.c.id == values["id"]).values(values)
+                )
+        for run_id in dict.fromkeys(values["run_id"] for values in events):
+            if not self._run_exists(connection, run_id):
+                raise StorageNotFoundError(f"run {run_id} is not stored")
+        if events:
+            connection.execute(insert(self._events), events)
+
+    def _write_group(self, writes: Sequence[_Write]) -> list[Exception | None]:
+        """Store writes in order in one transaction, and return the error of each.
+
+        An invalid write does not affect the others. If the transaction as a
+        whole fails, nothing is stored and every write has an error. This is
+        always so if one of them is a ``TransientStorageError``.
+        """
+        with self._lock:
+            try:
+                with self._write_transaction() as connection:
+                    events: list[dict[str, Any]] = []
+                    for write in writes:
+                        if write.runs:
+                            self._insert_rows(connection, (), events)
+                            self._insert_rows(connection, write.runs, ())
+                            events = []
+                        events.extend(write.events)
+                    self._insert_rows(connection, (), events)
+                return [None] * len(writes)
+            except Exception as exc:
+                if len(writes) == 1 or _is_transient(exc):
+                    return [write.error(exc) for write in writes]
+            try:
+                with self._write_transaction() as connection:
+                    return [self._write_separately(connection, write) for write in writes]
+            except Exception as exc:
+                return [write.error(exc) for write in writes]
+
+    def _write_separately(self, connection: Any, write: _Write) -> Exception | None:
+        """Store one write of a transaction, or undo it and return its error."""
+        connection.exec_driver_sql("SAVEPOINT one_write")
+        error = None
+        try:
+            self._insert_rows(connection, write.runs, write.events)
+        except Exception as exc:
+            # SQLite ends the transaction itself after some errors, such as a full disk.
+            if _is_transient(exc) or not connection.connection.dbapi_connection.in_transaction:
+                raise
+            connection.exec_driver_sql("ROLLBACK TO one_write")
+            error = write.error(exc)
+        connection.exec_driver_sql("RELEASE one_write")
+        return error
 
     def get_run(self, run_id: UUID) -> AgentRun:
         """Return a newly materialized run snapshot."""

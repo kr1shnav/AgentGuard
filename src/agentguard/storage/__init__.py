@@ -5,6 +5,7 @@ from agentguard.storage.async_protocol import (
     AsyncStorageBackend,
     WriteBehindStorage,
 )
+from agentguard.storage.async_sqlite import AsyncSQLiteStorageBackend, StorageStats
 from agentguard.storage.exceptions import (
     StorageClosedError,
     StorageError,
@@ -12,7 +13,7 @@ from agentguard.storage.exceptions import (
     StorageQueueFullError,
     TransientStorageError,
 )
-from agentguard.storage.factory import create_storage_backend
+from agentguard.storage.factory import create_async_storage_backend, create_storage_backend
 from agentguard.storage.protocol import QueryableStorage, StorageBackend
 from agentguard.storage.query import RunPage, RunQuery, RunSort
 from agentguard.storage.retry import RetryPolicy
@@ -20,6 +21,7 @@ from agentguard.storage.sqlite import SQLiteStorageBackend
 
 __all__ = [
     "AsyncQueryableStorage",
+    "AsyncSQLiteStorageBackend",
     "AsyncStorageBackend",
     "QueryableStorage",
     "RetryPolicy",
@@ -32,7 +34,9 @@ __all__ = [
     "StorageError",
     "StorageNotFoundError",
     "StorageQueueFullError",
+    "StorageStats",
     "TransientStorageError",
     "WriteBehindStorage",
+    "create_async_storage_backend",
     "create_storage_backend",
 ]

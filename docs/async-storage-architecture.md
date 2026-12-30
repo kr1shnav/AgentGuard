@@ -90,7 +90,7 @@ While the worker waits for a repetition, later jobs wait too. Otherwise an event
 
 ## Backpressure
 
-A coroutine that awaits a write is its own backpressure: it cannot produce the next event before this one is stored. Submitted events need a limit. The queue has a capacity, counted in events, and when it is reached `submit_event`
+A coroutine that awaits a write is its own backpressure: it cannot produce the next event before this one is stored. Submitted events need a limit. The queue has a capacity, counted in runs and events, and when it is reached `submit_event`
 
 - blocks the calling thread by default. The worker needs neither the caller nor an event loop to make space, so this cannot deadlock. In a callback on the event loop it blocks the loop, as every write does with the synchronous backend;
 - or, with `overflow="raise"`, raises `StorageQueueFullError`, and the event is not stored.
