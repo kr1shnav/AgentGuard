@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import sqlite3
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -33,20 +35,47 @@ from sqlalchemy.pool import StaticPool
 
 from agentguard.core.models import AgentRun, Trace, TraceEvent
 from agentguard.storage._sqlite_query import INDEXES, run_conditions, run_order
-from agentguard.storage.exceptions import StorageError, StorageNotFoundError
+from agentguard.storage.exceptions import (
+    StorageError,
+    StorageNotFoundError,
+    TransientStorageError,
+)
 from agentguard.storage.query import RunPage, RunQuery
 
 _logger = logging.getLogger(__name__)
 
+# Primary result codes; the extended codes differ in the higher bits only.
+_TRANSIENT_CODES = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+
+
+def _storage_error(message: str, cause: Exception) -> StorageError:
+    """Map a failure to the public exception that tells whether to try again."""
+    code = getattr(getattr(cause, "orig", None), "sqlite_errorcode", None)
+    if code is not None and code & 0xFF in _TRANSIENT_CODES:
+        return TransientStorageError(f"{message}: the database is locked")
+    return StorageError(message)
+
 
 class SQLiteStorageBackend:
-    """Persist AgentGuard runs and events in a SQLite database."""
+    """Persist AgentGuard runs and events in a SQLite database.
 
-    def __init__(self, database: str | Path = ":memory:") -> None:
+    ``busy_timeout`` is the time in seconds for which an operation waits while
+    another connection locks the database. By default it is five seconds,
+    unless a database URL sets ``timeout``.
+    """
+
+    def __init__(
+        self, database: str | Path = ":memory:", *, busy_timeout: float | None = None
+    ) -> None:
+        if busy_timeout is not None and not 0 <= busy_timeout < math.inf:
+            raise ValueError("busy_timeout must be finite and not negative")
         self._database = str(database)
-        engine_kwargs: dict[str, Any] = {"future": True}
+        connect_args: dict[str, Any] = {}
+        if busy_timeout is not None:
+            connect_args["timeout"] = busy_timeout
+        engine_kwargs: dict[str, Any] = {"future": True, "connect_args": connect_args}
         if self._database == ":memory:":
-            engine_kwargs["connect_args"] = {"check_same_thread": False}
+            connect_args["check_same_thread"] = False
             engine_kwargs["poolclass"] = StaticPool
             url = "sqlite://"
         else:
@@ -89,7 +118,7 @@ class SQLiteStorageBackend:
             self._metadata.create_all(self._engine)
         except SQLAlchemyError as exc:
             self._engine.dispose()
-            raise StorageError("failed to open the database") from exc
+            raise _storage_error("failed to open the database", exc) from exc
         self._create_indexes()
 
     def _create_indexes(self) -> None:
@@ -145,7 +174,7 @@ class SQLiteStorageBackend:
                             update(self._runs).where(self._runs.c.id == values["id"]).values(values)
                         )
             except (SQLAlchemyError, TypeError, ValueError) as exc:
-                raise StorageError(f"failed to save run {run.id}") from exc
+                raise _storage_error(f"failed to save run {run.id}", exc) from exc
 
     def save_event(self, event: TraceEvent) -> None:
         """Insert one event without changing its recorder-assigned sequence."""
@@ -164,7 +193,7 @@ class SQLiteStorageBackend:
             except StorageNotFoundError:
                 raise
             except (SQLAlchemyError, TypeError, ValueError) as exc:
-                raise StorageError(f"failed to save event {event.id}") from exc
+                raise _storage_error(f"failed to save event {event.id}", exc) from exc
 
     def get_run(self, run_id: UUID) -> AgentRun:
         """Return a newly materialized run snapshot."""
@@ -182,7 +211,7 @@ class SQLiteStorageBackend:
             except StorageNotFoundError:
                 raise
             except (SQLAlchemyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-                raise StorageError(f"failed to retrieve run {run_id}") from exc
+                raise _storage_error(f"failed to retrieve run {run_id}", exc) from exc
 
     def get_events(self, run_id: UUID) -> tuple[TraceEvent, ...]:
         """Return events in deterministic recorder sequence order."""
@@ -200,7 +229,7 @@ class SQLiteStorageBackend:
             except StorageNotFoundError:
                 raise
             except (SQLAlchemyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-                raise StorageError(f"failed to retrieve events for run {run_id}") from exc
+                raise _storage_error(f"failed to retrieve events for run {run_id}", exc) from exc
         return events
 
     def get_trace(self, run_id: UUID) -> Trace:
@@ -217,7 +246,7 @@ class SQLiteStorageBackend:
                     rows = connection.execute(select(self._runs.c.id).order_by(self._runs.c.id))
                     return tuple(UUID(row.id) for row in rows)
             except (SQLAlchemyError, ValueError) as exc:
-                raise StorageError("failed to list stored runs") from exc
+                raise _storage_error("failed to list stored runs", exc) from exc
 
     def query_runs(self, query: RunQuery) -> RunPage:
         """Return one page of matching runs.
@@ -244,7 +273,7 @@ class SQLiteStorageBackend:
                     rows = connection.execute(page).mappings().all() if count > query.offset else ()
                 runs = tuple(self._run_from_row(self._readable(row)) for row in rows)
             except (SQLAlchemyError, TypeError, ValueError) as exc:
-                raise StorageError("failed to query runs") from exc
+                raise _storage_error("failed to query runs", exc) from exc
         return RunPage(runs=runs, total=count, limit=query.limit, offset=query.offset)
 
     def iter_events(
@@ -258,7 +287,7 @@ class SQLiteStorageBackend:
                 with self._engine.connect() as connection:
                     known = self._run_exists(connection, run_id)
             except SQLAlchemyError as exc:
-                raise StorageError(f"failed to retrieve events for run {run_id}") from exc
+                raise _storage_error(f"failed to retrieve events for run {run_id}", exc) from exc
         if not known:
             raise StorageNotFoundError(f"run {run_id} is not stored")
         return self._event_batches(run_id, after_sequence, batch_size)
@@ -283,7 +312,9 @@ class SQLiteStorageBackend:
                         last = len(events) < batch_size
                         deleted = last and not self._run_exists(connection, run_id)
                 except (SQLAlchemyError, TypeError, ValueError) as exc:
-                    raise StorageError(f"failed to retrieve events for run {run_id}") from exc
+                    raise _storage_error(
+                        f"failed to retrieve events for run {run_id}", exc
+                    ) from exc
             if deleted:
                 raise StorageNotFoundError(f"run {run_id} was deleted while it was read")
             yield from events
@@ -304,7 +335,7 @@ class SQLiteStorageBackend:
             except StorageNotFoundError:
                 raise
             except SQLAlchemyError as exc:
-                raise StorageError(f"failed to delete run {run_id}") from exc
+                raise _storage_error(f"failed to delete run {run_id}", exc) from exc
 
     def clear(self) -> None:
         """Delete all stored events and runs atomically."""
@@ -314,7 +345,7 @@ class SQLiteStorageBackend:
                     connection.execute(delete(self._events))
                     connection.execute(delete(self._runs))
             except SQLAlchemyError as exc:
-                raise StorageError("failed to clear stored history") from exc
+                raise _storage_error("failed to clear stored history", exc) from exc
 
     def close(self) -> None:
         """Dispose this backend's engine and release its database resources."""

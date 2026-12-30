@@ -9,3 +9,10 @@ class StorageError(AgentGuardError):
 
 class StorageNotFoundError(StorageError):
     """Raised when a requested stored record or history does not exist."""
+
+
+class TransientStorageError(StorageError):
+    """Raised when an operation failed without effect and may succeed if repeated.
+
+    The database was busy or locked, and the transaction was rolled back.
+    """
