@@ -72,7 +72,7 @@ class Tolerance(_Frozen):
 
     def is_exceeded(self, baseline: Number, delta: Number) -> bool:
         """Tell whether a deviation is larger. Amounts are compared exactly."""
-        if isinstance(delta, Decimal):
+        if isinstance(delta, (Decimal, int)):
             relative = Fraction(str(self.relative)) * abs(Fraction(baseline))
             return abs(Fraction(delta)) > max(Fraction(str(self.absolute)), relative)
         allowed = max(self.absolute, self.relative * abs(float(baseline)))
@@ -211,13 +211,13 @@ class Comparison(_Frozen):
     def is_conclusive(self) -> bool:
         """Tell whether everything the baseline knows about the compared cases was compared.
 
-        Both evaluations must be complete and have a case in common, and no
-        case may have changed to a status that does not tell whether it is
-        worse. Otherwise the absence of regressions does not mean that there
+        Both evaluations must be complete and have a case in common that passed
+        or failed in both, and no case may have changed to a status that does
+        not tell whether it is worse. Otherwise the absence of regressions does not mean that there
         are none.
         """
         return (
-            self.compared_cases > 0
+            any(metric.name == "pass_rate" and metric.compared for metric in self.metrics)
             and all(metric.is_conclusive for metric in self.metrics)
             and not any(
                 case.compared
@@ -496,8 +496,18 @@ def _passed(case: EvaluatedCase) -> int | None:
     return {CaseStatus.PASSED: 1, CaseStatus.FAILED: 0}.get(case.status)
 
 
-def _mean(values: Sequence[float]) -> float:
-    return math.fsum(values) / len(values)
+def _mean(values: Sequence[float]) -> float | None:
+    try:
+        return math.fsum(values) / len(values)
+    except OverflowError:
+        return None
+
+
+def _relative(delta: Number, baseline: Number) -> float | None:
+    try:
+        return float(Fraction(delta) / Fraction(baseline)) if baseline else None
+    except OverflowError:
+        return None
 
 
 def _tool_failures(figures: Figures) -> tuple[int, int] | None:
@@ -571,7 +581,7 @@ def _compare(
         "baseline": old,
         "current": new,
         "delta": delta,
-        "relative_change": float(Fraction(delta) / Fraction(old)) if old else None,
+        "relative_change": _relative(delta, old),
         "compared": len(known),
     }
     verdict = Verdict.NO_SIGNIFICANT_CHANGE
