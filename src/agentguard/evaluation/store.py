@@ -38,6 +38,7 @@ from agentguard.config import IN_MEMORY_DATABASE_URL, StorageConfig
 from agentguard.evaluation.results import EvaluatedCase, Evaluation
 from agentguard.storage.exceptions import StorageError, StorageNotFoundError
 from agentguard.storage.factory import _prepared_database
+from agentguard.storage.locations import database_url
 from agentguard.storage.sqlite import SQLiteStorageBackend, _storage_error
 from agentguard.testing import CaseStatus
 
@@ -146,10 +147,8 @@ class SQLiteEvaluationStore:
             # Every thread must see the same database.
             url = "sqlite://"
             options = {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}}
-        elif not url.startswith("sqlite://"):
-            url = f"sqlite:///{Path(url).absolute()}"
         self._lock = RLock()
-        self._engine = create_engine(url, **options)
+        self._engine = create_engine(database_url(url), **options)
         sqlalchemy_event.listen(self._engine, "connect", SQLiteStorageBackend._enable_foreign_keys)
         try:
             with self._engine.begin() as connection:

@@ -14,6 +14,7 @@ from agentguard.storage.exceptions import (
     TransientStorageError,
 )
 from agentguard.storage.factory import create_async_storage_backend, create_storage_backend
+from agentguard.storage.locations import database_file, read_only_url
 from agentguard.storage.protocol import QueryableStorage, StorageBackend
 from agentguard.storage.query import RunPage, RunQuery, RunSort
 from agentguard.storage.retry import RetryPolicy
@@ -39,4 +40,6 @@ __all__ = [
     "WriteBehindStorage",
     "create_async_storage_backend",
     "create_storage_backend",
+    "database_file",
+    "read_only_url",
 ]

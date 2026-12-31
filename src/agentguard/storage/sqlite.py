@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 from sqlalchemy import (
+    URL,
     Column,
     ForeignKey,
     Integer,
@@ -42,6 +43,7 @@ from agentguard.storage.exceptions import (
     StorageNotFoundError,
     TransientStorageError,
 )
+from agentguard.storage.locations import database_url
 from agentguard.storage.query import RunPage, RunQuery
 
 _logger = logging.getLogger(__name__)
@@ -96,14 +98,13 @@ class SQLiteStorageBackend:
         if busy_timeout is not None:
             connect_args["timeout"] = busy_timeout
         engine_kwargs: dict[str, Any] = {"future": True, "connect_args": connect_args}
+        url: str | URL
         if self._database == ":memory:":
             connect_args["check_same_thread"] = False
             engine_kwargs["poolclass"] = StaticPool
             url = "sqlite://"
         else:
-            url = self._database
-            if not url.startswith("sqlite://"):
-                url = f"sqlite:///{Path(self._database).absolute()}"
+            url = database_url(self._database)
 
         self._engine = create_engine(url, **engine_kwargs)
         sqlalchemy_event.listen(self._engine, "connect", self._enable_foreign_keys)
