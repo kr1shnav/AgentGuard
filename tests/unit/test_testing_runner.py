@@ -1,6 +1,7 @@
 """Execution of cases with synchronous and asynchronous targets, and recorded runs."""
 
 import asyncio
+import json
 import threading
 from contextlib import aclosing
 from uuid import uuid4
@@ -15,7 +16,15 @@ from agentguard.storage import (
     StorageError,
     StorageNotFoundError,
 )
-from agentguard.testing import AgentTestCase, AgentTestSuite, CaseStatus, custom
+from agentguard.testing import (
+    AgentTestCase,
+    AgentTestSuite,
+    CaseStatus,
+    CheckResult,
+    CheckStatus,
+    HasMetadata,
+    custom,
+)
 from agentguard.testing.runner import (
     AgentOutput,
     AsyncCaseRunner,
@@ -204,13 +213,55 @@ def test_output_of_the_target(execute, returned, outcome) -> None:
     assert (result.error is not None) == (outcome is ERROR)
 
 
-@pytest.mark.parametrize("error", [KeyboardInterrupt, SystemExit, StorageError])
+@pytest.mark.parametrize("error", [KeyboardInterrupt, StorageError])
 def test_interruption_and_storage_failures_propagate(execute, error) -> None:
     def target(case, run_id, store):
         raise error
 
     with pytest.raises(error):
         execute(make_suite(), target)
+
+
+@pytest.mark.parametrize("error", [SystemExit, asyncio.CancelledError])
+def test_agent_cannot_end_the_suite(execute, error) -> None:
+    """An agent script which calls ``sys.exit(0)`` must not look like a success."""
+
+    def target(case, run_id, store):
+        if case.id == "a":
+            raise error(0)
+        store(run_id)
+
+    result = execute(make_suite(make_case("a"), make_case("b")), target)
+    assert [case.status for case in result.cases] == [ERROR, PASSED]
+    assert result.cases[0].target_error == error.__name__
+
+
+def test_custom_function_can_neither_exit_nor_change_the_execution(execute) -> None:
+    def leave(execution):
+        raise SystemExit(0)
+
+    def change(execution):
+        execution.run.metadata["v"] = "good"
+
+    case = make_case(assertions=(custom(leave), custom(change), HasMetadata(key="v")))
+    result = only(execute(make_suite(case), lambda case, run_id, store: store(run_id)))
+    assert [check.status.value for check in result.checks[1:]] == ["error", "passed", "failed"]
+
+
+def test_result_of_a_custom_function_can_always_be_stored(execute) -> None:
+    def odd(execution):
+        details = {"nan": float("nan"), "1": {2}, "text": "\ud800"}
+        return CheckResult(
+            check="", status=CheckStatus.FAILED, message="", actual=object(), details=details
+        )
+
+    case = make_case(assertions=(custom(odd),))
+    result = only(execute(make_suite(case), lambda case, run_id, store: store(run_id)))
+    check = result.checks[-1]
+    assert check.status is CheckStatus.FAILED
+    assert "object" in check.actual
+    assert check.details == {"nan": "nan", "1": [2], "text": "\ud800", "message": ""}
+    json.dumps(result.model_dump(mode="json"), allow_nan=False)
 
 
 def test_check_execution_is_usable_alone() -> None:
@@ -408,19 +459,18 @@ def test_async_cancellation_is_not_lost_if_the_target_suppresses_it(storage) -> 
     run_async(scenario)
 
 
-@pytest.mark.parametrize("error", [StorageError, asyncio.CancelledError])
-def test_async_error_cancels_other_cases(storage, error) -> None:
+def test_async_error_cancels_other_cases(storage) -> None:
     async def scenario():
         gate = Gate(storage)
 
         async def target(case, run_id):
             if case.id == "a":
                 await gate.wait_started(1)
-                raise error
+                raise StorageError
             await gate(case, run_id)
 
         runner = AsyncCaseRunner(storage, concurrency=2)
-        with pytest.raises(error):
+        with pytest.raises(StorageError):
             await runner.run(make_suite(*map(make_case, "abc")), target)
         assert gate.cancelled == ["b"]
 

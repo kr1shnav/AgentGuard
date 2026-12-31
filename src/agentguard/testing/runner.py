@@ -259,10 +259,10 @@ async def in_order(
 
 
 def _call(target: Target, case: AgentTestCase, run_id: UUID) -> _Outcome:
-    given = _copy_case(case)
+    given = copy_case(case)
     try:
         returned = target(given, run_id)
-    except Exception as error:
+    except (Exception, SystemExit, asyncio.CancelledError) as error:
         return _failure(error)
     if inspect.isawaitable(returned):
         if inspect.iscoroutine(returned):
@@ -274,7 +274,7 @@ def _call(target: Target, case: AgentTestCase, run_id: UUID) -> _Outcome:
 async def _acall(
     target: AsyncTarget, case: AgentTestCase, run_id: UUID, timeout: float | None
 ) -> _Outcome:
-    given = _copy_case(case)
+    given = copy_case(case)
     scope = asyncio.timeout(timeout)
     try:
         async with scope:
@@ -282,7 +282,13 @@ async def _acall(
             is_async = inspect.isawaitable(returned)
             if is_async:
                 returned = await returned
-    except Exception as error:
+    except asyncio.CancelledError as error:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise
+        # Nobody cancelled this case, so something inside of the agent was cancelled.
+        outcome = _failure(error)
+    except (Exception, SystemExit) as error:
         outcome = _failure(error)
     else:
         if not is_async:
@@ -292,7 +298,7 @@ async def _acall(
     return _Outcome(error=TimeoutError.__name__) if scope.expired() else outcome
 
 
-def _failure(error: Exception) -> _Outcome:
+def _failure(error: BaseException) -> _Outcome:
     if isinstance(error, StorageError) and not isinstance(error, StorageNotFoundError):
         raise error
     try:
@@ -302,7 +308,7 @@ def _failure(error: Exception) -> _Outcome:
     return _Outcome(error=type(error).__name__, text=text)
 
 
-def _copy_case(case: AgentTestCase) -> AgentTestCase:
+def copy_case(case: AgentTestCase) -> AgentTestCase:
     """Copy a case deeply, except for functions, which may be objects with any state."""
     functions = [each.function for each in case.assertions if isinstance(each, CustomAssertion)]
     return copy.deepcopy(case, {id(function): function for function in functions})

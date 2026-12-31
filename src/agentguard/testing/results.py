@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from enum import StrEnum
 from typing import Any, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic_core import to_jsonable_python
 
 from agentguard.core.enums import RunStatus
 from agentguard.testing.execution import Figures
@@ -142,6 +144,20 @@ def combine(checks: Iterable[CheckResult]) -> CaseStatus:
     return CaseStatus.PASSED
 
 
+def plain(value: Any) -> Any:
+    """Return the value as JSON data for a report, with descriptions of what JSON cannot have."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, Mapping):
+        return {str(key): plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(item) for item in value]
+    data = to_jsonable_python(value, fallback=repr)
+    return plain(data) if type(data) is not type(value) else repr(value)
+
+
 def excerpt(value: Any) -> Any:
     """Copy a value for a report, shortened if it is long."""
     text = value if isinstance(value, str) else repr(value)
@@ -159,4 +175,5 @@ __all__ = [
     "SuiteSummary",
     "combine",
     "excerpt",
+    "plain",
 ]

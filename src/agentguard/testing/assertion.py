@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue
 
 from agentguard.testing.execution import Execution, as_json
-from agentguard.testing.results import CheckResult, CheckStatus
+from agentguard.testing.results import CheckResult, CheckStatus, plain
 
 Json = Annotated[JsonValue, BeforeValidator(as_json)]
 JsonObject = Annotated[dict[str, JsonValue], BeforeValidator(as_json)]
@@ -74,11 +74,9 @@ class CustomAssertion(Assertion):
 
     def check(self, execution: Execution) -> CheckResult:
         # The function must not be able to change what other assertions see.
-        content = execution.content.model_copy(deep=True)
+        copy = execution.model_copy(deep=True)
         try:
-            result = self.function(
-                execution.model_copy(update={"content": content}), **deepcopy(self.params)
-            )
+            result = self.function(copy, **deepcopy(self.params))
         except AssertionError as error:
             # Its text may quote content, so it is not the message.
             details = {"reason": str(error)} if str(error) else {}
@@ -114,8 +112,10 @@ def custom(
 def run_check(assertion: Assertion, execution: Execution) -> CheckResult:
     """Check an assertion. An exception becomes a result with the status ``error``."""
     try:
-        return assertion.check(execution)
-    except Exception as error:
+        result = assertion.check(execution)
+        fields = ("expected", "actual", "details")
+        return result.model_copy(update={name: plain(getattr(result, name)) for name in fields})
+    except (Exception, SystemExit) as error:
         return CheckResult(
             check=assertion.label,
             status=CheckStatus.ERROR,
