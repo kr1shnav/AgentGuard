@@ -12,6 +12,7 @@ from agentguard.observability.export import (
     ExportError,
     ExportFormat,
     read_trace,
+    without_content,
     write_trace,
 )
 from agentguard.observability.failures import Failure, FailureReport, diagnose
@@ -98,5 +99,6 @@ __all__ = [
     "load_trace",
     "read_run",
     "read_trace",
+    "without_content",
     "write_trace",
 ]

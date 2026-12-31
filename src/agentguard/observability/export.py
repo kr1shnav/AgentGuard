@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import takewhile
-from typing import Any, TextIO
+from typing import Any, TextIO, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
@@ -28,6 +28,9 @@ from agentguard.storage.protocol import StorageBackend
 
 SCHEMA = "agentguard.trace"
 SCHEMA_VERSION = 1
+
+
+_Record = TypeVar("_Record", AgentRun, TraceEvent)
 
 
 class ExportFormat(StrEnum):
@@ -87,11 +90,11 @@ def write_trace(
     format = ExportFormat(format)
     run = storage.get_run(run_id)
     if not include_content:
-        run = _without_content(run, _RUN_METADATA, "metadata")
+        run = without_content(run)
 
     def events() -> Iterator[TraceEvent]:
         for event in iter_run_events(storage, run_id):
-            yield event if include_content else _without_content(event, _PAYLOAD, "payload")
+            yield event if include_content else without_content(event)
 
     builder = TraceBuilder(run)
     last = -1
@@ -321,8 +324,15 @@ _PAYLOAD = {
 }
 
 
-def _without_content(model: Any, allowed: Mapping[str, Any], field: str) -> Any:
-    return model.model_copy(update={field: _select(getattr(model, field), allowed)})
+def without_content(record: _Record) -> _Record:
+    """Return a copy of a run or an event with known descriptive fields only.
+
+    Names, IDs of steps, kinds, times, usage, cost, and error types remain.
+    Inputs, outputs, error messages, and custom metadata do not.
+    """
+    if isinstance(record, AgentRun):
+        return record.model_copy(update={"metadata": _select(record.metadata, _RUN_METADATA)})
+    return record.model_copy(update={"payload": _select(record.payload, _PAYLOAD)})
 
 
 def _select(value: Any, allowed: Any) -> Any:
@@ -341,5 +351,6 @@ __all__ = [
     "ExportFormat",
     "ExportedTrace",
     "read_trace",
+    "without_content",
     "write_trace",
 ]

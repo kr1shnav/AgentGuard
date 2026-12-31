@@ -19,6 +19,7 @@ from agentguard.observability import (
     diagnose,
     load_trace,
     read_trace,
+    without_content,
     write_trace,
 )
 from agentguard.storage import SQLiteStorageBackend, StorageNotFoundError
@@ -297,3 +298,13 @@ def test_trace_of_a_reformatted_document_is_read(storage, run) -> None:
     text = json.dumps(json.loads(export(storage, run.id)), indent=4)
     trace = read_trace(io.StringIO(text)).trace()
     assert isinstance(trace, RunTrace) and trace == build_trace(run, storage.get_events(run.id))
+
+
+def test_without_content_keeps_descriptive_fields_only(storage, run) -> None:
+    public = without_content(run)
+    assert public.metadata == {"framework": "custom", "timing": {"duration_seconds": 9.5}}
+    assert public.agent_name == run.agent_name
+    assert run.metadata["tags"] == [SECRET]
+    events = [without_content(event) for event in storage.get_events(run.id)]
+    assert SECRET not in "".join(event.model_dump_json() for event in events)
+    assert {"name": "m", "provider": "p"} in [event.payload.get("model") for event in events]
