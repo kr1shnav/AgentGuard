@@ -30,8 +30,9 @@ SECRET = "the secret answer"
 class FakeModel:
     name = "fake"
 
-    def __init__(self, delay=0.0):
-        self.calls, self.active, self.most, self.delay = 0, 0, 0, delay
+    def __init__(self, together=1):
+        self.calls, self.active, self.most, self.together = 0, 0, 0, together
+        self.barrier = None
         self.lock = threading.Lock()
 
     def complete(self, request):
@@ -45,7 +46,8 @@ class FakeModel:
     async def acomplete(self, request):
         self.active += 1
         self.most = max(self.most, self.active)
-        await asyncio.sleep(self.delay)
+        self.barrier = self.barrier or asyncio.Barrier(self.together)
+        await asyncio.wait_for(self.barrier.wait(), 20)
         self.active -= 1
         return self.complete(request)
 
@@ -270,13 +272,13 @@ def test_invalid_evaluators(traces) -> None:
 
 
 def test_concurrency_limits_judges(traces) -> None:
-    model = FakeModel(delay=0.01)
+    model = FakeModel(together=3)
     ids = [str(number) for number in range(9)]
     runs = {i: save(traces) for i in ids}
     runner = AsyncEvaluationRunner(traces, [judge(model)], allow_model_calls=True, concurrency=3)
     result = asyncio.run(runner.run_recorded(dataset(*ids), runs))
     assert [case.result.case_id for case in result.cases] == ids
-    assert 1 < model.most <= 3
+    assert model.most == 3
 
 
 def test_regression_between_two_evaluations(evaluate, traces) -> None:
