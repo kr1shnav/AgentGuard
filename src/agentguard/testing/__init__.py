@@ -1,6 +1,25 @@
 """Test definitions and checks for recorded agent executions."""
 
 from agentguard.testing.assertion import Assertion, CustomAssertion, custom, run_check
+from agentguard.testing.assertions import (
+    AgentExecuted,
+    ExpectedSpan,
+    HasMetadata,
+    MaxCost,
+    MaxDuration,
+    MaxTokens,
+    NoFailures,
+    OnlyTools,
+    OutputContains,
+    OutputEquals,
+    OutputExcludes,
+    OutputMatches,
+    RunStatusIs,
+    SpanSequence,
+    StepExecuted,
+    ToolCalled,
+    ToolSequence,
+)
 from agentguard.testing.cases import AgentTestCase, AgentTestSuite, DefinitionError
 from agentguard.testing.execution import (
     Execution,
@@ -26,6 +45,7 @@ from agentguard.testing.runner import (
 )
 
 __all__ = [
+    "AgentExecuted",
     "AgentOutput",
     "AgentTestCase",
     "AgentTestSuite",
@@ -40,9 +60,25 @@ __all__ = [
     "DefinitionError",
     "Executed",
     "Execution",
+    "ExpectedSpan",
     "Figures",
+    "HasMetadata",
+    "MaxCost",
+    "MaxDuration",
+    "MaxTokens",
+    "NoFailures",
+    "OnlyTools",
+    "OutputContains",
+    "OutputEquals",
+    "OutputExcludes",
+    "OutputMatches",
+    "RunStatusIs",
+    "SpanSequence",
+    "StepExecuted",
     "SuiteResult",
     "SuiteSummary",
+    "ToolCalled",
+    "ToolSequence",
     "aload_execution",
     "build_execution",
     "check_execution",
