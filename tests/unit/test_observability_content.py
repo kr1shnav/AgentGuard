@@ -19,6 +19,8 @@ def read(*events, status=RunStatus.COMPLETED, end=None, gap=0, metadata=None):
     records = [(EventType.RUN_STARTED, None, {}), *events]
     if status is RunStatus.COMPLETED:
         records.append((EventType.RUN_COMPLETED, None, end or {}))
+    elif status is RunStatus.FAILED:
+        records.append((EventType.RUN_FAILED, None, end or {}))
     return read_run(
         run,
         [
@@ -173,7 +175,7 @@ def test_tool_calls_from_spans() -> None:
         (None, None, None, "incomplete", "span"),
     ]
     assert content.tool_calls[0].agent == "A"
-    assert content.tool_calls_complete
+    assert not content.tool_calls_complete  # A completed run cannot leave a call open.
 
 
 def test_tool_calls_from_messages_of_finished_steps() -> None:

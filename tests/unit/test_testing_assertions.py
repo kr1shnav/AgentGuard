@@ -1,11 +1,11 @@
 """Built-in assertions, including what they do if facts are missing."""
 
 import pytest
-from evaluation_support import execution, llm, tool
+from evaluation_support import PRICING, execution, llm, record, tool
 from pydantic import ValidationError
 
 from agentguard.core.enums import RunStatus
-from agentguard.testing import run_check
+from agentguard.testing import build_execution, run_check
 from agentguard.testing.assertions import (
     BUILT_IN,
     AgentExecuted,
@@ -326,3 +326,36 @@ def test_json_equal() -> None:
     assert not json_equal({"a": 1}, {"a": 1, "b": 1})
     assert not json_equal([1], [1, 2])
     assert not json_equal("1", 1)
+
+
+@pytest.mark.parametrize("kept", range(2, 10))
+def test_lost_end_of_a_completed_run_proves_nothing(kept) -> None:
+    """The remaining events have no gap, but the run did more than they show."""
+    run, events = record(tool("add"), tool("delete_all"), llm())
+    assert len(events) == 10
+    lost = build_execution(run, events[:kept], PRICING)
+    assert not lost.is_whole
+    for assertion in (
+        OnlyTools(names=("add", "delete_all")),
+        ToolCalled(name="other", times=0),
+        NoFailures(),
+        MaxTokens(limit=1000),
+        MaxCost(amount=1, currency="USD"),
+    ):
+        assert assertion.check(lost).status == "unavailable", assertion
+    assert lost.figures().tool_calls is lost.figures().total_tokens is None
+
+
+def test_tool_without_an_end_is_not_a_success() -> None:
+    for status in (RunStatus.COMPLETED, RunStatus.CANCELLED):
+        run, events = record(tool("add"), status=status)
+        kept = [event for event in events if event.event_type != "tool_completed"]
+        events = [event.model_copy(update={"sequence": n}) for n, event in enumerate(kept, 1)]
+        found = build_execution(run, events)
+        assert NoFailures().check(found).status == "unavailable"
+        assert found.figures().failed_tool_calls is None
+
+
+def test_pattern_which_cannot_be_compiled() -> None:
+    with pytest.raises(ValidationError, match="not a regular expression"):
+        OutputMatches(pattern="a{99999999999}")

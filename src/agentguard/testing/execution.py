@@ -19,6 +19,7 @@ from agentguard.observability import (
     RunContent,
     RunMetrics,
     RunTrace,
+    SpanStatus,
     compute_metrics,
     iter_run_events,
     read_run,
@@ -98,7 +99,9 @@ class Execution(BaseModel):
             model_calls=self.metrics.llm.calls or None if self.is_whole else None,
             tool_calls=None if calls is None else tuple(call.name for call in calls),
             failed_tool_calls=(
-                None if calls is None else sum(call.status == "failed" for call in calls)
+                None
+                if calls is None or any(call.status is SpanStatus.INCOMPLETE for call in calls)
+                else sum(call.status is SpanStatus.FAILED for call in calls)
             ),
         )
 

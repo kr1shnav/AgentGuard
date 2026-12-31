@@ -239,7 +239,13 @@ def _is_whole(trace: RunTrace) -> bool:
     """Tell whether the run ended and nothing indicates that an event was missed."""
     if trace.run.status in (RunStatus.PENDING, RunStatus.RUNNING):
         return False
-    if any(issue.code is IssueCode.SEQUENCE_GAP for issue in trace.issues):
+    issues = {issue.code for issue in trace.issues}
+    # A run without either of these events was traced by hand, and says nothing by it.
+    has_one_end = (IssueCode.MISSING_RUN_START in issues) != (IssueCode.MISSING_RUN_END in issues)
+    if IssueCode.SEQUENCE_GAP in issues or has_one_end:
+        return False
+    # An operation can only stay open if something else stopped the run.
+    if trace.run.status is RunStatus.COMPLETED and IssueCode.MISSING_END in issues:
         return False
     # Adapters count what they could not record in the metadata of the run.
     observation = trace.run.metadata.get("observation")

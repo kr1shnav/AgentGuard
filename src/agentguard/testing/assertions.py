@@ -148,7 +148,7 @@ class OutputMatches(_OutputAssertion):
     def _compiles(cls, value: str) -> str:
         try:
             re.compile(value)
-        except re.error as error:
+        except (re.error, OverflowError, RecursionError) as error:
             raise ValueError(f"not a regular expression: {error}") from None
         return value
 
@@ -485,7 +485,7 @@ class NoFailures(Assertion):
         ]
         if found and not self.allow_recovered:
             return self.failed(f"{len(found)} tool calls failed: {', '.join(found[:5])}")
-        if not execution.content.tool_calls_complete:
+        if not execution.content.tool_calls_complete or report.incomplete:
             return self.unavailable("not every operation of the run was recorded")
         return self.passed("no operation failed")
 
