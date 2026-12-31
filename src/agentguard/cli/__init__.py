@@ -14,6 +14,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from agentguard import __version__
 from agentguard.cli import _filters
 from agentguard.cli._common import (
     AllOption,
@@ -23,6 +24,7 @@ from agentguard.cli._common import (
     database_url,
     echo,
     echo_json,
+    examples,
     fail,
     is_terminal,
     load_pricing,
@@ -31,7 +33,7 @@ from agentguard.cli._common import (
     shown_items,
 )
 from agentguard.cli._doctor import doctor
-from agentguard.cli._evaluation import COMMANDS
+from agentguard.cli._evaluation import COMMANDS, EXAMPLES
 from agentguard.cli._find import RUN_HELP, SHORT_ID, find_evaluations_of_run, find_run_id
 from agentguard.cli._render import format_seconds, render_metrics, render_trace
 from agentguard.cli._stats import run_stats
@@ -55,8 +57,20 @@ from agentguard.storage import (
     create_storage_backend,
 )
 
-app = typer.Typer(help="AgentGuard command-line interface.")
+RUNS, TESTING, SETUP = "Runs", "Testing and evaluation", "Setup"
+
+app = typer.Typer(
+    help="Record, inspect, and test the runs of AI agents.",
+    no_args_is_help=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
 console = Console()
+
+
+def _show_version(value: bool) -> None:
+    if value:
+        echo(f"agentguard {__version__}")
+        raise typer.Exit()
 
 
 @app.callback()
@@ -67,8 +81,16 @@ def _main(
         "--database-url",
         help="SQLite database path or URL; overrides AGENTGUARD_DATABASE_URL.",
     ),
+    version: bool = typer.Option(
+        False, "--version", callback=_show_version, is_eager=True, help="Show the version."
+    ),
 ) -> None:
-    """Provide the AgentGuard command-line interface."""
+    """Record, inspect, and test the runs of AI agents.
+
+    Options such as --database-url go before the command:
+
+    agentguard --database-url runs.sqlite list-runs --table
+    """
     ctx.ensure_object(dict)
     ctx.obj["database_url"] = database_url
 
@@ -90,7 +112,14 @@ def _run_errors() -> Iterator[None]:
         fail(str(exc))
 
 
-@app.command("list-runs")
+@app.command(
+    "list-runs",
+    rich_help_panel=RUNS,
+    epilog=examples(
+        "list-runs --table --status failed --limit 20",
+        "list-runs --since 2026-01-31 --tool search --json",
+    ),
+)
 def list_runs(
     ctx: typer.Context,
     status: _filters.Status = None,
@@ -203,7 +232,9 @@ def _run_line(run: AgentRun) -> str:
     )
 
 
-@app.command("show-run")
+@app.command(
+    "show-run", rich_help_panel=RUNS, epilog=examples("show-run latest", "show-run 1b9d6bcd --json")
+)
 def show_run(ctx: typer.Context, run_id: _RunId, as_json: JsonOption = False) -> None:
     """Show persisted details for one agent run, and where it was evaluated."""
     with _storage(database_url(ctx)) as storage, _run_errors():
@@ -229,7 +260,13 @@ def show_run(ctx: typer.Context, run_id: _RunId, as_json: JsonOption = False) ->
             )
 
 
-@app.command("show-trace")
+@app.command(
+    "show-trace",
+    rich_help_panel=RUNS,
+    epilog=examples(
+        "show-trace latest --type tool_failed", "show-trace 1b9d6bcd --after 100 --limit 50"
+    ),
+)
 def show_trace(
     ctx: typer.Context,
     run_id: _RunId,
@@ -288,7 +325,11 @@ def _load(ctx: typer.Context, run_id: str) -> RunTrace:
         return load_trace(storage, find_run_id(storage, run_id))
 
 
-@app.command("inspect-run")
+@app.command(
+    "inspect-run",
+    rich_help_panel=RUNS,
+    epilog=examples("inspect-run latest", "inspect-run 1b9d6bcd --failures"),
+)
 def inspect_run(
     ctx: typer.Context,
     run_id: _RunId,
@@ -327,7 +368,9 @@ def inspect_run(
     echo("\n".join(lines))
 
 
-@app.command("metrics")
+@app.command(
+    "metrics", rich_help_panel=RUNS, epilog=examples("metrics latest --pricing pricing.json")
+)
 def metrics(
     ctx: typer.Context,
     run_id: _RunId,
@@ -343,7 +386,11 @@ def metrics(
         echo("\n".join(render_metrics(result)))
 
 
-@app.command("export")
+@app.command(
+    "export",
+    rich_help_panel=RUNS,
+    epilog=examples("export latest --output run.json", "export latest --format jsonl --no-content"),
+)
 def export(
     ctx: typer.Context,
     run_id: _RunId,
@@ -410,10 +457,14 @@ def _write_file(path: Path, write: Any) -> None:
         raise
 
 
-app.command("run-stats")(run_stats)
-app.command("doctor")(doctor)
+app.command(
+    "run-stats",
+    rich_help_panel=RUNS,
+    epilog=examples("run-stats --by framework --since 2026-01-31"),
+)(run_stats)
 for _name, _command in COMMANDS.items():
-    app.command(_name)(_command)
+    app.command(_name, rich_help_panel=TESTING, epilog=examples(*EXAMPLES[_name]))(_command)
+app.command("doctor", rich_help_panel=SETUP, epilog=examples("doctor", "doctor --json"))(doctor)
 
 
 def main() -> None:

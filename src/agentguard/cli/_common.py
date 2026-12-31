@@ -40,6 +40,12 @@ def fail(message: str, *, code: int = 1) -> NoReturn:
     raise typer.Exit(code=code)
 
 
+def examples(*arguments: str) -> str:
+    """Return the text about examples at the end of a help page."""
+    # Blank lines keep each command on a line of its own.
+    return "\n\n".join(("Examples:", *(f"agentguard {line}" for line in arguments)))
+
+
 def note(message: str) -> None:
     """Tell the user something without changing the output of the command."""
     error_console.print(f"[yellow]Note:[/yellow] {escape(message)}", soft_wrap=True)

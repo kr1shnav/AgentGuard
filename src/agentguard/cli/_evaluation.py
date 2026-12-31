@@ -395,6 +395,25 @@ COMMANDS: Mapping[str, Callable[..., None]] = {
 }
 
 
+EXAMPLES: Mapping[str, tuple[str, ...]] = {
+    "test": (
+        "test suite.json --target my_agent:run",
+        "test suite.json --target my_agent:run --json",
+    ),
+    "evaluate": (
+        "evaluate suite.json --target my_agent:run --evaluators evaluators.json",
+        "evaluate suite.json --run refund=1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+    ),
+    "compare": (
+        "compare main latest",
+        "compare main latest --tolerance quality=0.05 --json",
+    ),
+    "show-evaluation": ("show-evaluation latest", "show-evaluation main --json"),
+    "list-evaluations": ("list-evaluations",),
+    "set-baseline": ("set-baseline main 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",),
+}
+
+
 class _Source:
     """Where the runs come from: a target, or recorded runs by case ID."""
 
