@@ -117,7 +117,7 @@ The fingerprint of a dataset is a hash over its cases. It does not depend on the
 
 ## Baselines and comparison
 
-An `EvaluationRun` records the dataset fingerprint, the evaluator configuration, prices, and environment, with one result per case. A baseline is a name for a stored evaluation.
+An `Evaluation` records the dataset fingerprint, the evaluator configuration, prices, and environment, with one result per case. A baseline is a name for a stored evaluation.
 
 Comparison pairs cases by ID. A difference is an `improvement` or a `regression` if it exceeds a tolerance, otherwise `no_significant_change`, or `changed` for a value where neither direction is better. "Significant" means larger than the tolerance; it is not a statistical statement. `incomparable` is reported if a value is missing on either side or the evaluations differ in what they measured. Different datasets or evaluator configurations are named, never compared silently.
 
@@ -125,7 +125,7 @@ Comparison pairs cases by ID. A difference is an `improvement` or a `regression`
 
 Evaluations are stored in the database of the traces, in three tables of their own that are created on first use. `EvaluationStore` is a separate protocol, and `StorageBackend` is unchanged: other backends stay valid, and earlier versions can still use the database.
 
-Results are written in batches while the evaluation runs, so memory does not grow with their size and an interrupted evaluation remains visible as incomplete. It cannot be a baseline.
+Every result is written as soon as its case is evaluated, so memory need not grow with the results and an interrupted evaluation remains visible as incomplete. It cannot be a baseline.
 
 An evaluation refers to its runs by ID without a foreign key. Deleting a run does not change a result which has already been reported.
 

@@ -20,6 +20,11 @@ from agentguard.evaluation.datasets import (
     SuiteDataset,
     load_dataset,
 )
+from agentguard.evaluation.engine import (
+    AsyncEvaluationRunner,
+    EvaluationResult,
+    EvaluationRunner,
+)
 from agentguard.evaluation.evaluator import Evaluator
 from agentguard.evaluation.evaluators import (
     Efficiency,
@@ -66,6 +71,7 @@ from agentguard.evaluation.store import (
 )
 
 __all__ = [
+    "AsyncEvaluationRunner",
     "AsyncJudgeModel",
     "CaseComparison",
     "CaseDataset",
@@ -81,6 +87,8 @@ __all__ = [
     "EvaluatedCase",
     "Evaluation",
     "EvaluationInfo",
+    "EvaluationResult",
+    "EvaluationRunner",
     "EvaluationStore",
     "EvaluationSummary",
     "Evaluator",
