@@ -1,0 +1,99 @@
+"""Helpers shared by the commands."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated, Any, NoReturn
+from uuid import UUID
+
+import typer
+from rich.console import Console
+from rich.markup import escape
+
+from agentguard.config import StorageConfig
+from agentguard.observability import PricingTable
+from agentguard.storage import StorageBackend, StorageError, create_storage_backend
+
+error_console = Console(stderr=True)
+
+PricingOption = Annotated[
+    Path | None, typer.Option(help="JSON file with your model prices, for cost estimates.")
+]
+JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON document.")]
+
+
+def fail(message: str, *, code: int = 1) -> NoReturn:
+    error_console.print(f"[red]Error:[/red] {escape(message)}")
+    raise typer.Exit(code=code)
+
+
+@contextmanager
+def open_storage(
+    database_url: str | None,
+    create: Callable[[StorageConfig | None], Any] = create_storage_backend,
+) -> Iterator[Any]:
+    """Open the storage which ``create`` returns for the configured database."""
+    try:
+        config = StorageConfig(database_url) if database_url is not None else None
+        backend: StorageBackend = create(config)
+    except (StorageError, ValueError) as exc:
+        fail(str(exc))
+    try:
+        yield backend
+    finally:
+        backend.close()
+
+
+def parse_run_id(value: str) -> UUID:
+    try:
+        return UUID(value)
+    except ValueError:
+        fail(f"invalid run ID: {value}", code=2)
+
+
+def database_url(ctx: typer.Context) -> str | None:
+    return ctx.ensure_object(dict).get("database_url")
+
+
+def echo(text: str) -> None:
+    """Print stored text without interpreting markup, styles, or control characters."""
+    lines = (
+        "".join(char if char.isprintable() else "\ufffd" for char in line)
+        for line in text.split("\n")
+    )
+    encoding = sys.stdout.encoding or "utf-8"
+    typer.echo("\n".join(lines).encode(encoding, "replace").decode(encoding))
+
+
+def echo_json(document: Any) -> None:
+    typer.echo(json.dumps(document, indent=2))
+
+
+def parse_metadata(values: list[str], label: str = "metadata") -> dict[str, Any]:
+    """Read ``KEY=VALUE`` items. Lists and objects stay text."""
+    result = {}
+    for item in values:
+        key, separator, text = item.partition("=")
+        if not separator:
+            fail(f"{label} must be KEY=VALUE: {item}", code=2)
+        try:
+            value = json.loads(text)
+        except (ValueError, RecursionError):
+            value = text
+        result[key] = text if isinstance(value, (list, dict)) else value
+    return result
+
+
+def load_pricing(path: Path | None) -> PricingTable | None:
+    if path is None:
+        return None
+    try:
+        return PricingTable.from_file(path)
+    except OSError as exc:
+        fail(f"cannot read pricing file {path}: {exc.strerror}", code=2)
+    except ValueError as exc:
+        fail(str(exc), code=2)
