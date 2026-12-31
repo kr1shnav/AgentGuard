@@ -17,7 +17,6 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
-    JsonValue,
     NonNegativeInt,
     SerializerFunctionWrapHandler,
     field_validator,
@@ -26,9 +25,9 @@ from pydantic import (
 )
 
 from agentguard.core.enums import RunStatus
-from agentguard.observability import SpanKind, ToolCallRecord, diagnose
+from agentguard.observability import SpanKind, SpanStatus, ToolCallRecord, ToolCallSource, diagnose
 from agentguard.observability.pricing import Amount, Currency, format_amount
-from agentguard.testing.assertion import Assertion, CustomAssertion
+from agentguard.testing.assertion import Assertion, CustomAssertion, Json, JsonObject
 from agentguard.testing.execution import Execution
 from agentguard.testing.results import CheckResult, excerpt
 
@@ -75,7 +74,7 @@ class OutputEquals(_OutputAssertion):
     """
 
     type: Literal["output_equals"] = "output_equals"
-    expected: JsonValue
+    expected: Json
     ignore_whitespace: bool = False
 
     def check(self, execution: Execution) -> CheckResult:
@@ -199,7 +198,7 @@ class ToolCalled(Assertion):
     times: NonNegativeInt | None = None
     min_times: NonNegativeInt | None = None
     max_times: NonNegativeInt | None = None
-    arguments: dict[str, JsonValue] | None = None
+    arguments: JsonObject | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> ToolCalled:
@@ -272,7 +271,8 @@ class OnlyTools(Assertion):
 class ToolSequence(Assertion):
     """Tools were called in this order, with others in between unless ``exact``.
 
-    The order is that in which the calls started.
+    The order is that in which the calls started or, if they are only known from
+    messages, were requested.
     """
 
     type: Literal["tool_sequence"] = "tool_sequence"
@@ -297,7 +297,10 @@ class ToolSequence(Assertion):
 
 
 class AgentExecuted(Assertion):
-    """An agent of this name was active in the run."""
+    """An agent of this name was active in the run.
+
+    If the framework reports no agents, this is the ``agent_name`` of the run.
+    """
 
     type: Literal["agent_executed"] = "agent_executed"
     name: Name
@@ -305,7 +308,7 @@ class AgentExecuted(Assertion):
     def check(self, execution: Execution) -> CheckResult:
         spans = execution.trace.spans
         agents = {span.name for span in spans if span.kind is SpanKind.AGENT}
-        names = {execution.run.agent_name, *agents, *(span.agent for span in spans)} - {None}
+        names = {*agents, *(span.agent for span in spans)} - {None} or {execution.run.agent_name}
         if self.name in names:
             return self.passed(f"agent {self.name} was executed")
         if agents and None not in agents and execution.is_whole:
@@ -325,9 +328,9 @@ class StepExecuted(Assertion):
         names = [span.name for span in execution.trace.spans if span.kind is SpanKind.STEP]
         if self.name in names:
             return self.passed(f"step {self.name} was executed")
-        if not names or not execution.is_whole:
-            return self.unavailable("the steps of the run were not recorded")
-        return self.failed(f"step {self.name} was not recorded")
+        if not names or not execution.content.steps_complete:
+            return self.unavailable(f"step {self.name} was not recorded, but others may be missing")
+        return self.failed(f"step {self.name} was not executed")
 
 
 class ExpectedSpan(BaseModel):
@@ -433,7 +436,7 @@ class HasMetadata(Assertion):
 
     type: Literal["has_metadata"] = "has_metadata"
     key: Name
-    value: JsonValue = None
+    value: Json = None
 
     @model_serializer(mode="wrap")
     def _omit_unset(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -474,6 +477,14 @@ class NoFailures(Assertion):
             return self.failed(f"{len(failures)} operations failed: {'; '.join(paths)}")
         if execution.run.status is RunStatus.FAILED:
             return self.failed("the run failed")
+        # The run completed, so it recovered from these.
+        found = [
+            call.name or "unknown"
+            for call in execution.content.tool_calls
+            if call.source is ToolCallSource.MESSAGE and call.status is SpanStatus.FAILED
+        ]
+        if found and not self.allow_recovered:
+            return self.failed(f"{len(found)} tool calls failed: {', '.join(found[:5])}")
         if not execution.content.tool_calls_complete:
             return self.unavailable("not every operation of the run was recorded")
         return self.passed("no operation failed")

@@ -65,12 +65,19 @@ class RunContent(_Frozen):
     """Output and tool calls of a run.
 
     ``output`` is ``None`` if it was not recorded or the run did not complete.
-    ``tool_calls`` are in the order in which they were first observed. If
-    ``tool_calls_complete`` is false, there may have been others.
+    ``tool_calls`` are in the order in which they started, or were requested if
+    they were found in messages.
+
+    The other fields tell what the absence of a record means. ``is_whole``: the
+    run ended, and nothing indicates that its adapter missed an event.
+    ``steps_complete``: every step was observed from its start, so what happened
+    inside is known too. ``tool_calls_complete``: there were no other tool calls.
     """
 
     output: Recorded | None = None
     tool_calls: tuple[ToolCallRecord, ...] = ()
+    is_whole: bool = False
+    steps_complete: bool = False
     tool_calls_complete: bool = False
 
 
@@ -79,6 +86,11 @@ _TOOL_EVENTS = (EventType.TOOL_STARTED, EventType.TOOL_COMPLETED, EventType.TOOL
 # A step of these kinds can contain tool calls.
 _CONTAINERS = (SpanKind.AGENT, SpanKind.STEP)
 _NOT_OUTPUT = (SpanKind.GUARDRAIL, SpanKind.HANDOFF)
+# The only key of an update which says that the execution waits for input.
+INTERRUPT_KEY = "__interrupt__"
+_INPUT_AUTHORS = ("human", "user")
+# Roles, and types of messages without a role, whose content can be an answer.
+_ANSWER_AUTHORS = ("assistant", "ai", "AIMessageChunk", "message", "tool")
 
 
 class ContentBuilder:
@@ -93,6 +105,7 @@ class ContentBuilder:
         self._arguments: dict[UUID, Recorded] = {}
         self._results: dict[UUID, Recorded] = {}
         self._messages: list[tuple[int, UUID, Mapping[str, Any]]] = []
+        self._hosted_tools = False
 
     def add(self, event: TraceEvent) -> None:
         """Add the next event of the run."""
@@ -100,11 +113,15 @@ class ContentBuilder:
         span_id = event.step_id or event.id
         if kind == EventType.RUN_COMPLETED:
             self._run_output = _recorded(payload, "output")
-            self._interrupted = payload.get("interrupted") is True
+            self._interrupted |= payload.get("interrupted") is True
         elif kind in _TOOL_EVENTS:
             self._add_tool(span_id, kind, payload)
         elif kind == EventType.STEP_STARTED:
             self._started.add(span_id)
+        elif kind == EventType.LLM_COMPLETED:
+            self._hosted_tools |= _has_hosted_tool_call(payload.get("output"))
+        elif kind == EventType.CUSTOM and _keys(payload.get("update")) == {INTERRUPT_KEY}:
+            self._interrupted = True
         if kind in _STEP_ENDS and span_id not in self._ended:
             self._ended.add(span_id)
             output = _step_output(payload)
@@ -118,10 +135,19 @@ class ContentBuilder:
 
     def build(self, trace: RunTrace) -> RunContent:
         """Return the content of the events added so far; ``trace`` is derived from the same."""
+        is_whole = _is_whole(trace)
+        # What happened in a step is unknown if it was only observed when it finished.
+        steps_complete = (
+            is_whole
+            and bool(trace.spans)
+            and all(span.started_at for span in trace.spans if span.kind in _CONTAINERS)
+        )
         return RunContent(
             output=self._output(trace),
             tool_calls=tuple(self._tool_calls(trace)),
-            tool_calls_complete=_records_all_tool_calls(trace),
+            is_whole=is_whole,
+            steps_complete=steps_complete,
+            tool_calls_complete=steps_complete and not self._hosted_tools,
         )
 
     def _add_tool(self, span_id: UUID, kind: str, payload: Mapping[str, Any]) -> None:
@@ -133,8 +159,10 @@ class ContentBuilder:
             self._results.setdefault(span_id, _tool_output(result))
 
     def _output(self, trace: RunTrace) -> Recorded | None:
-        if trace.run.status is not RunStatus.COMPLETED or self._interrupted:
+        if trace.run.status is not RunStatus.COMPLETED:
             return None
+        if self._interrupted or any(_waits_for_input(span) for span in trace.spans):
+            return None  # The run ended to be continued later.
         if self._run_output is not None:
             return self._run_output
         roots = [span for span in trace.children() if span.kind not in _NOT_OUTPUT]
@@ -147,35 +175,43 @@ class ContentBuilder:
         return None if last is None else self._outputs[last]
 
     def _tool_calls(self, trace: RunTrace) -> list[ToolCallRecord]:
-        calls = [self._from_span(span) for span in trace.spans if span.kind is SpanKind.TOOL]
+        calls = [
+            ((span.first_sequence, 0), self._from_span(span))
+            for span in trace.spans
+            if span.kind is SpanKind.TOOL
+        ]
         known = {
             span.attributes.get("tool_call_id")
             for span in trace.spans
             if span.kind is SpanKind.TOOL
         }
-        requests: dict[Any, Recorded] = {}
+        requests: dict[str, tuple[tuple[int, int], Recorded | None]] = {}
         for sequence, span_id, message in self._messages:
-            for request in _items(message.get("tool_calls")):
-                if isinstance(request.get("id"), str) and "args" in request:
-                    requests[request["id"]] = Recorded(value=_decoded(request["args"]))
+            for position, request in enumerate(_items(message.get("tool_calls"))):
+                if isinstance(request.get("id"), str):
+                    arguments = _recorded(request, "args")
+                    if arguments is not None:
+                        arguments = Recorded(value=_decoded(arguments.value))
+                    requests.setdefault(request["id"], ((sequence, position), arguments))
             call_id = message.get("tool_call_id")
             if message.get("type") != "tool" or not isinstance(call_id, str) or call_id in known:
                 continue
             known.add(call_id)  # A step can repeat earlier messages.
             name = message.get("name")
             failed = message.get("status") == "error"
-            calls.append(
-                ToolCallRecord(
-                    name=name if isinstance(name, str) and name else None,
-                    arguments=requests.get(call_id),
-                    output=None if failed else _recorded(message, "content"),
-                    status=SpanStatus.FAILED if failed else SpanStatus.COMPLETED,
-                    sequence=sequence,
-                    span_id=span_id,
-                    source=ToolCallSource.MESSAGE,
-                )
+            # Parallel calls finish in any order, but were requested in a known one.
+            order, arguments = requests.get(call_id, ((sequence, 0), None))
+            call = ToolCallRecord(
+                name=name if isinstance(name, str) and name else None,
+                arguments=arguments,
+                output=None if failed else _recorded(message, "content"),
+                status=SpanStatus.FAILED if failed else SpanStatus.COMPLETED,
+                sequence=sequence,
+                span_id=span_id,
+                source=ToolCallSource.MESSAGE,
             )
-        return sorted(calls, key=lambda call: call.sequence)
+            calls.append((order, call))
+        return [call for _, call in sorted(calls, key=lambda item: item[0])]
 
     def _from_span(self, span: Span) -> ToolCallRecord:
         return ToolCallRecord(
@@ -199,14 +235,46 @@ def read_run(run: AgentRun, events: Iterable[TraceEvent]) -> tuple[RunTrace, Run
     return trace, content_builder.build(trace)
 
 
-def _records_all_tool_calls(trace: RunTrace) -> bool:
-    """Tell whether a tool call that is not in the trace did not happen."""
-    if trace.run.status in (RunStatus.PENDING, RunStatus.RUNNING) or not trace.spans:
+def _is_whole(trace: RunTrace) -> bool:
+    """Tell whether the run ended and nothing indicates that an event was missed."""
+    if trace.run.status in (RunStatus.PENDING, RunStatus.RUNNING):
         return False
     if any(issue.code is IssueCode.SEQUENCE_GAP for issue in trace.issues):
         return False
-    # What happened in a step is unknown if it was only observed when it finished.
-    return all(span.started_at is not None for span in trace.spans if span.kind in _CONTAINERS)
+    # Adapters count what they could not record in the metadata of the run.
+    observation = trace.run.metadata.get("observation")
+    if isinstance(observation, Mapping) and (
+        observation.get("anomaly_count")
+        or observation.get("failure_count")
+        or (trace.run.status is RunStatus.COMPLETED and observation.get("incomplete_steps"))
+    ):
+        return False
+    # An adapter which has to fall back to hooks for these does not see nested executions.
+    return not any(
+        _keys(source := span.attributes.get("source")) and source.get("mechanism") == "hook"
+        for span in trace.spans
+        if span.kind in (SpanKind.AGENT, SpanKind.TOOL)
+    )
+
+
+def _waits_for_input(span: Span) -> bool:
+    """Tell an interrupt from other uses of exceptions for control flow."""
+    error = span.error.type if span.error else None
+    return span.status is SpanStatus.INTERRUPTED and "Interrupt" in (error or "")
+
+
+def _has_hosted_tool_call(output: Any) -> bool:
+    """Tell whether a model response has calls of tools that the provider executed."""
+    return isinstance(output, list) and any(
+        isinstance(kind := item.get("type"), str)
+        and kind.endswith("_call")
+        and kind != "function_call"
+        for item in _items(output)
+    )
+
+
+def _keys(value: Any) -> set[Any]:
+    return set(value) if isinstance(value, Mapping) else set()
 
 
 def _recorded(payload: Mapping[str, Any], key: str) -> Recorded | None:
@@ -218,7 +286,7 @@ def _step_output(payload: Mapping[str, Any]) -> Recorded | None:
     if "output" in payload:
         return Recorded(value=payload["output"])
     update, name = payload.get("update"), payload.get("name")
-    if isinstance(update, Mapping) and isinstance(name, str) and name in update:
+    if isinstance(update, Mapping) and isinstance(name, str) and update.get(name) is not None:
         return Recorded(value=update[name])
     return None
 
@@ -250,9 +318,16 @@ def _items(value: Any) -> Iterator[Mapping[str, Any]]:
 
 
 def _messages(output: Any) -> Iterator[Mapping[str, Any]]:
-    """Yield the messages of a step's output, which can be a list of updates."""
+    """Yield the messages of a step's output, which can be a list of updates.
+
+    Tool messages before the last input are the history of earlier runs.
+    """
     for update in _items(output):
-        yield from _items(update.get("messages"))
+        messages = list(_items(update.get("messages")))
+        inputs = [
+            number for number, message in enumerate(messages) if _author(message) in _INPUT_AUTHORS
+        ]
+        yield from messages[inputs[-1] + 1 if inputs else 0 :]
 
 
 def _text(value: Any) -> str | None:
@@ -278,18 +353,17 @@ def _text(value: Any) -> str | None:
     return None
 
 
+def _author(message: Mapping[str, Any]) -> str | None:
+    author = message.get("role", message.get("type"))
+    return author if isinstance(author, str) else None
+
+
 def _is_message(value: Any) -> bool:
-    """Tell messages from other data which happens to have a ``content``."""
-    return (
-        isinstance(value, Mapping)
-        and "content" in value
-        and (isinstance(value.get("role"), str) or isinstance(value.get("type"), str))
-    )
+    """Tell answers from other messages, and from data which happens to have a ``content``."""
+    return isinstance(value, Mapping) and "content" in value and _author(value) in _ANSWER_AUTHORS
 
 
 def _message_text(message: Mapping[str, Any]) -> str | None:
-    if message.get("role", message.get("type")) in ("human", "user", "system", "developer"):
-        return None
     content = message["content"]
     if isinstance(content, str):
         return content

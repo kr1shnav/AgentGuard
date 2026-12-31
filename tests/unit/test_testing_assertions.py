@@ -182,7 +182,8 @@ def test_tool_sequence(exact, called, gap, expected) -> None:
 
 def test_agent_executed() -> None:
     assert status(AgentExecuted(name="Helper"), agent="Helper") == PASSED
-    assert status(AgentExecuted(name="bot"), agent="Helper") == PASSED
+    assert status(AgentExecuted(name="bot"), agent="Helper") == FAILED
+    assert status(AgentExecuted(name="bot")) == PASSED
     assert status(AgentExecuted(name="Other"), agent="Helper") == FAILED
     assert status(AgentExecuted(name="Other"), agent="Helper", gap=True) == UNKNOWN
     assert status(AgentExecuted(name="Other")) == UNKNOWN
@@ -194,6 +195,7 @@ def test_step_executed() -> None:
     assert status(StepExecuted(name="main"), observed=False) == PASSED
     assert status(StepExecuted(name="other")) == FAILED
     assert status(StepExecuted(name="other"), gap=True) == UNKNOWN
+    assert status(StepExecuted(name="other"), observed=False) == UNKNOWN
     assert status(StepExecuted(name="other"), agent="A") == UNKNOWN
 
 
@@ -274,6 +276,10 @@ def test_no_failures() -> None:
     assert status(NoFailures(), status=RunStatus.FAILED) == FAILED
     recovered = tool("find", error="TimeoutError")
     assert status(NoFailures(allow_recovered=True), recovered) == PASSED
+    message = {"type": "tool", "tool_call_id": "1", "name": "find", "status": "error"}
+    options = {"observed": False, "output": {"messages": [message]}}
+    assert status(NoFailures(), **options) == FAILED
+    assert status(NoFailures(allow_recovered=True), **options) == UNKNOWN
     result = run_check(NoFailures(), execution(recovered))
     assert (result.status, result.message) == (FAILED, "1 operations failed: main > find")
 
@@ -297,6 +303,8 @@ def test_no_failures() -> None:
         (MaxCost, {"amount": 1, "currency": "usd"}),
         (MaxCost, {"amount": -1, "currency": "USD"}),
         (OutputEquals, {}),
+        (OutputEquals, {"expected": float("nan")}),
+        (ToolCalled, {"name": "a", "arguments": {"x": "\ud800"}}),
     ],
 )
 def test_invalid_parameters(model, arguments) -> None:

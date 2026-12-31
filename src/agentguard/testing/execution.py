@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+from pydantic_core import to_jsonable_python
 
-from agentguard.core.enums import RunStatus
 from agentguard.core.models import AgentRun, TraceEvent
 from agentguard.observability import (
-    IssueCode,
     PricingTable,
     Recorded,
     RunContent,
@@ -66,14 +67,16 @@ class Execution(BaseModel):
 
     @property
     def is_whole(self) -> bool:
-        """Tell whether the run ended and no event is known to be missing."""
-        return self.run.status not in (RunStatus.PENDING, RunStatus.RUNNING) and not any(
-            issue.code is IssueCode.SEQUENCE_GAP for issue in self.trace.issues
-        )
+        """Tell whether the run ended and nothing indicates that an event was missed."""
+        return self.content.is_whole
 
     def with_output(self, value: object) -> Execution:
-        """Return the same execution with an output that was not taken from the events."""
-        content = self.content.model_copy(update={"output": Recorded(value=value)})
+        """Return the same execution with an output that was not taken from the events.
+
+        Raises:
+            ValueError: If the value cannot be represented in JSON.
+        """
+        content = self.content.model_copy(update={"output": Recorded(value=as_json(value))})
         return self.model_copy(update={"content": content})
 
     def figures(self) -> Figures:
@@ -97,6 +100,20 @@ class Execution(BaseModel):
                 None if calls is None else sum(call.status == "failed" for call in calls)
             ),
         )
+
+
+def as_json(value: object) -> Any:
+    """Return a copy of a value as JSON data.
+
+    Raises:
+        ValueError: If it cannot be represented, like ``NaN`` or an unknown class.
+    """
+    data = to_jsonable_python(value)
+    try:
+        json.dumps(data, allow_nan=False, ensure_ascii=False).encode()
+    except (TypeError, ValueError, RecursionError):
+        raise ValueError("must be a JSON value without NaN, infinity, or invalid Unicode") from None
+    return data
 
 
 def build_execution(
@@ -136,4 +153,11 @@ async def aload_execution(
     return build_execution(run, events, pricing)
 
 
-__all__ = ["Execution", "Figures", "aload_execution", "build_execution", "load_execution"]
+__all__ = [
+    "Execution",
+    "Figures",
+    "aload_execution",
+    "as_json",
+    "build_execution",
+    "load_execution",
+]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
+from copy import deepcopy
 from enum import StrEnum
 from typing import Any, Self
 from uuid import UUID
@@ -138,10 +139,10 @@ def combine(checks: Iterable[CheckResult]) -> CaseStatus:
 
 
 def excerpt(value: Any) -> Any:
-    """Shorten a long text, and anything whose JSON would be long, for a report."""
+    """Copy a value for a report, shortened if it is long."""
     text = value if isinstance(value, str) else repr(value)
     if len(text) <= _MAX_EXCERPT:
-        return value
+        return deepcopy(value)
     return f"{text[:_MAX_EXCERPT]}... ({len(text)} characters)"
 
 

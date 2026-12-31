@@ -75,6 +75,10 @@ def test_replacing_the_output_leaves_the_execution_unchanged() -> None:
     assert original.output is None
     assert original.with_output(None).output.value is None
     assert original.with_output("x").output.text == "x"
+    assert original.with_output((1, 2)).output.value == [1, 2]
+    for value in (object(), float("inf"), "\ud800"):
+        with pytest.raises(ValueError):
+            original.with_output(value)
     assert original.output is None
 
 
@@ -167,6 +171,19 @@ def test_assertion_function_with_parameters() -> None:
     }
 
 
+def test_assertion_function_cannot_change_the_execution() -> None:
+    run = execution(output=["a"])
+    run_check(custom(lambda run: run.output.value.append("b")), run)
+    assert run.output.value == ["a"]
+
+
+def test_message_of_a_custom_result_is_treated_as_content() -> None:
+    result = CheckResult(check="", status="failed", message="secret", details={"a": 1})
+    result = run_check(custom(lambda run: result, name="mine"), execution())
+    assert result.message == "the assertion function returned failed"
+    assert result.details == {"a": 1, "message": "secret"}
+
+
 def test_asynchronous_assertion_function_is_an_error() -> None:
     async def check(run):
         return True
@@ -221,5 +238,8 @@ def test_content_can_be_removed() -> None:
 def test_excerpt() -> None:
     assert excerpt("x" * 500) == "x" * 500
     assert excerpt("x" * 501) == "x" * 500 + "... (501 characters)"
-    assert excerpt([1]) == [1]
+    value = [[1]]
+    copied = excerpt(value)
+    value[0].append(2)
+    assert copied == [[1]]
     assert excerpt(["x" * 600]).endswith("(604 characters)")

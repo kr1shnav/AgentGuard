@@ -12,9 +12,9 @@ from agentguard.observability import Recorded, SpanStatus, ToolCallSource, read_
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
-def read(*events, status=RunStatus.COMPLETED, end=None, gap=0):
+def read(*events, status=RunStatus.COMPLETED, end=None, gap=0, metadata=None):
     """Read a run with the given (type, step, payload) events between start and end."""
-    run = AgentRun(agent_name="agent", status=status)
+    run = AgentRun(agent_name="agent", status=status, metadata=metadata or {})
     steps = {}
     records = [(EventType.RUN_STARTED, None, {}), *events]
     if status is RunStatus.COMPLETED:
@@ -76,6 +76,8 @@ def node(name, *messages):
         ),
         ({"messages": [{"type": "human", "content": "only a question"}]}, None),
         ({"messages": []}, None),
+        ({"messages": [{"type": "ai", "content": "a"}, {"type": "remove", "content": ""}]}, None),
+        ({"type": "article", "content": "other data"}, None),
         ({"messages": "text"}, None),
         ({"title": "t", "content": "structured output, not a message"}, None),
         ({"type": "ai", "content": [{"type": "image"}]}, None),
@@ -118,6 +120,25 @@ def test_only_completed_runs_have_an_output(status) -> None:
 
 def test_interrupted_run_has_no_output() -> None:
     assert read(*step("step", "partial"), end={"interrupted": True}).output is None
+
+
+def test_run_waiting_for_input_has_no_output() -> None:
+    draft = node("model", {"type": "ai", "content": "draft"})
+    pause = {"update": {"__interrupt__": [{"value": "ok?"}]}}
+    assert read(draft).output.text == "draft"
+    assert read(draft, (EventType.CUSTOM, None, pause)).output is None
+    failed = {"name": "ask", "control_flow": True, "parent_step_id": "graph"}
+    for error, waits in (("GraphInterrupt", True), ("ParentCommand", False)):
+        ask = [
+            (EventType.STEP_STARTED, "ask", {"name": "ask", "parent_step_id": "graph"}),
+            (EventType.STEP_FAILED, "ask", {**failed, "error": {"type": error}}),
+        ]
+        assert (read(*step("graph", "draft", *ask)).output is None) is waits
+
+
+def test_null_update_is_not_an_output() -> None:
+    event = EventType.STEP_COMPLETED, None, {"name": "a", "update": {"a": None}}
+    assert read(event).output is None
 
 
 def test_a_single_model_or_tool_call_can_be_the_run() -> None:
@@ -169,6 +190,26 @@ def test_tool_calls_from_messages_of_finished_steps() -> None:
     assert not content.tool_calls_complete
 
 
+def result(name, call_id):
+    return {"type": "tool", "name": name, "tool_call_id": call_id, "content": ""}
+
+
+def test_parallel_calls_are_in_the_order_of_their_requests() -> None:
+    requests = [{"id": "1", "name": "slow", "args": {}}, {"id": "2", "name": "fast", "args": {}}]
+    content = read(
+        node("model", {"type": "ai", "content": "", "tool_calls": requests}),
+        node("tools", result("fast", "2")),
+        node("tools", result("slow", "1")),
+        node("tools", result("other", "3")),
+    )
+    assert [call.name for call in content.tool_calls] == ["slow", "fast", "other"]
+
+
+def test_tool_calls_of_earlier_turns_are_not_part_of_the_run() -> None:
+    history = [{"type": "human"}, result("old", "1"), {"type": "human"}, result("new", "2")]
+    assert [call.name for call in read(node("agent", *history)).tool_calls] == ["new"]
+
+
 def test_messages_of_observed_steps_do_not_repeat_their_tool_spans() -> None:
     message = {"type": "tool", "name": "add", "tool_call_id": "1", "content": "2"}
     call = tool("add", "t", start={"tool_call_id": "1"}, output="2")
@@ -189,3 +230,34 @@ def test_tool_calls_are_only_complete_if_nothing_could_be_missed() -> None:
     assert not read(*observed, gap=1).tool_calls_complete
     assert not read().tool_calls_complete
     assert not read(node("model")).tool_calls_complete
+    assert read(node("model")).is_whole
+    assert not read(node("model")).steps_complete
+
+
+def test_tools_executed_by_the_provider_are_noticed() -> None:
+    def respond(kind):
+        output = [{"type": kind}]
+        call = (EventType.LLM_COMPLETED, "llm", {"parent_step_id": "agent", "output": output})
+        return read(*step("agent", "x", call))
+
+    assert respond("function_call").tool_calls_complete
+    assert not respond("web_search_call").tool_calls_complete
+    assert respond("web_search_call").steps_complete
+
+
+@pytest.mark.parametrize("key", ["anomaly_count", "failure_count", "incomplete_steps"])
+def test_reported_observation_problems_make_the_record_incomplete(key) -> None:
+    assert not read(*step("agent", "x"), metadata={"observation": {key: 1}}).is_whole
+    assert read(*step("agent", "x"), metadata={"observation": {key: 0}}).is_whole
+
+
+def test_open_steps_of_a_failed_run_are_expected() -> None:
+    metadata = {"observation": {"incomplete_steps": [{}]}}
+    assert read(*step("a", "x"), metadata=metadata, status=RunStatus.FAILED).is_whole
+
+
+def test_agents_observed_through_hooks_can_hide_others() -> None:
+    source = {"mechanism": "hook"}
+    assert not read(*step("agent", "x", kind="agent", source=source)).is_whole
+    model = (EventType.LLM_COMPLETED, "llm", {"parent_step_id": "agent", "source": source})
+    assert read(*step("agent", "x", model, kind="agent")).is_whole

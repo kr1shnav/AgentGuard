@@ -5,13 +5,16 @@ from __future__ import annotations
 import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from typing import Any, Literal
+from copy import deepcopy
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue
 
-from agentguard.testing.execution import Execution
+from agentguard.testing.execution import Execution, as_json
 from agentguard.testing.results import CheckResult, CheckStatus
 
+Json = Annotated[JsonValue, BeforeValidator(as_json)]
+JsonObject = Annotated[dict[str, JsonValue], BeforeValidator(as_json)]
 AssertionFunction = Callable[..., "bool | CheckResult | None"]
 
 
@@ -53,14 +56,15 @@ class CustomAssertion(Assertion):
     """An assertion which calls ``function(execution, **params)``.
 
     The function returns ``True``, ``False``, or a ``CheckResult``, or raises
-    ``AssertionError`` to fail and returns nothing to pass. In a file it is
-    given by its name. ``version`` should change with the behaviour of the
+    ``AssertionError`` to fail and returns nothing to pass. The message of its
+    result may quote content and is therefore kept in ``details``. In a file it
+    is given by its name. ``version`` should change with the behaviour of the
     function, so that results of different versions are not compared.
     """
 
     type: Literal["custom"] = "custom"
     name: str = Field(pattern=r"\S")
-    params: dict[str, JsonValue] = Field(default_factory=dict)
+    params: JsonObject = Field(default_factory=dict)
     version: str = "1"
     function: AssertionFunction = Field(exclude=True, repr=False)
 
@@ -69,8 +73,12 @@ class CustomAssertion(Assertion):
         return self.name
 
     def check(self, execution: Execution) -> CheckResult:
+        # The function must not be able to change what other assertions see.
+        content = execution.content.model_copy(deep=True)
         try:
-            result = self.function(execution, **self.params)
+            result = self.function(
+                execution.model_copy(update={"content": content}), **deepcopy(self.params)
+            )
         except AssertionError as error:
             # Its text may quote content, so it is not the message.
             details = {"reason": str(error)} if str(error) else {}
@@ -79,7 +87,15 @@ class CustomAssertion(Assertion):
             result.close()
             raise TypeError("assertion functions cannot be asynchronous")
         if isinstance(result, CheckResult):
-            return result.model_copy(update={"check": self.label})
+            return self._result(
+                result.status,
+                f"the assertion function returned {result.status}",
+                {
+                    "expected": result.expected,
+                    "actual": result.actual,
+                    "details": {**result.details, "message": result.message},
+                },
+            )
         if result is None or result is True:
             return self.passed("the assertion function passed")
         if result is False:

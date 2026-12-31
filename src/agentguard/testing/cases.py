@@ -11,10 +11,8 @@ from typing import Annotated, Any, Literal, Self, TypeVar
 from pydantic import (
     AfterValidator,
     BaseModel,
-    BeforeValidator,
     ConfigDict,
     Field,
-    JsonValue,
     SerializeAsAny,
     SerializerFunctionWrapHandler,
     ValidationError,
@@ -27,7 +25,13 @@ from pydantic import (
 
 from agentguard.core import exceptions as core
 from agentguard.core.enums import RunStatus
-from agentguard.testing.assertion import Assertion, AssertionFunction, CustomAssertion
+from agentguard.testing.assertion import (
+    Assertion,
+    AssertionFunction,
+    CustomAssertion,
+    Json,
+    JsonObject,
+)
 from agentguard.testing.assertions import (
     BUILT_IN,
     AgentExecuted,
@@ -74,14 +78,6 @@ def _parse_assertion(
     return model.model_validate(value, context=info.context)
 
 
-def _check_json(value: Any) -> Any:
-    try:
-        json.dumps(value, allow_nan=False)
-    except (TypeError, ValueError, RecursionError):
-        raise ValueError("must be a JSON value without NaN or infinity") from None
-    return value
-
-
 def _check_id(value: str) -> str:
     if not value.isprintable() or value != value.strip() or not 0 < len(value) <= 200:
         raise ValueError("must be 1 to 200 printable characters without spaces around them")
@@ -89,8 +85,6 @@ def _check_id(value: str) -> str:
 
 
 AnyAssertion = Annotated[SerializeAsAny[Assertion], WrapValidator(_parse_assertion)]
-Json = Annotated[JsonValue, BeforeValidator(_check_json)]
-JsonObject = Annotated[dict[str, JsonValue], BeforeValidator(_check_json)]
 Names = tuple[Name, ...]
 
 
