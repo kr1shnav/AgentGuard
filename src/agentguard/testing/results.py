@@ -58,7 +58,9 @@ class CheckResult(BaseModel):
 class CaseResult(BaseModel):
     """Result of one test case.
 
-    ``error`` tells why the case could not be executed or its run not be read.
+    ``error`` tells why there is no reliable result: no run was recorded, the
+    output given by the target is unusable, or the target raised an exception
+    although the run is completed.
     ``target_error`` is the type of the exception that the agent raised, which
     is not an error of the test: the case may expect a failed run.
     """

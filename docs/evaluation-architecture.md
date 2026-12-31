@@ -87,13 +87,13 @@ sequenceDiagram
  end
 ```
 
-A **target** is a function of the user which runs the agent for a case. The runner chooses the run ID, and the target passes it to its adapter. The runner therefore finds the run even if the agent raised: a case can expect a `failed` run. If no run was stored, the case has the status `error`.
+A **target** is a function of the user which runs the agent for a case. The runner chooses the run ID, and the target passes it to its adapter. The runner therefore finds the run even if the agent raised: a case can expect a `failed` run. If no run was stored, the case has the status `error`. The same applies if the target raised but the run is `completed`, because then something failed which the run does not show, unless a check failed.
 
 A target can return `AgentOutput(value)`. Its value is then the output that is checked, which makes output checks possible without storing content.
 
 Recorded runs are checked without a target, by a mapping of case IDs to run IDs.
 
-One failing case never stops the others. Storage failures and cancellation do. The asynchronous runner executes a bounded number of cases concurrently and reports them in the order of the suite.
+One failing case never stops the others. Storage failures and cancellation do. The asynchronous runner executes a bounded number of cases concurrently and reports them in the order of the suite. It can limit the time of each call of the target.
 
 ## Evaluators and scores
 

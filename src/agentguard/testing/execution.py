@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterable
 from decimal import Decimal
@@ -150,7 +151,7 @@ async def aload_execution(
         ]
     else:
         events = await storage.get_events(run_id)
-    return build_execution(run, events, pricing)
+    return await asyncio.to_thread(build_execution, run, events, pricing)
 
 
 __all__ = [
