@@ -64,7 +64,7 @@ def test_show_run_prints_stored_text_literally(database) -> None:
 def test_console_that_cannot_show_every_character(database) -> None:
     run_id = str(run_ids(database)[NAMES[2]])
     environment = {**os.environ, "PYTHONIOENCODING": "cp1252"}
-    for arguments in (["list-runs"], ["show-run", run_id]):
+    for arguments in (["list-runs"], ["list-runs", "--table"], ["show-run", run_id]):
         process = execute(database, *arguments, env=environment)
         output, errors = process.communicate(timeout=60)
         assert (process.returncode, errors) == (0, b"")
@@ -86,6 +86,17 @@ def test_reader_that_stops_early(database, command) -> None:
     process.stderr.close()
     assert process.wait(timeout=60) == 1
     assert errors == b""
+
+
+def test_table_keeps_long_names(tmp_path) -> None:
+    path = tmp_path / "db.sqlite"
+    name = "a-rather-long-agent-name-" * 3
+    with SQLiteStorageBackend(path) as storage:
+        add_run(storage, agent_name=name)
+    environment = {**os.environ, "PYTHONIOENCODING": "ascii"}
+    output, errors = execute(path, "list-runs", "--table", env=environment).communicate(timeout=60)
+    assert errors == b""
+    assert name.encode() in output
 
 
 def test_unusable_database_is_named(tmp_path) -> None:

@@ -209,7 +209,11 @@ def _list_matching_runs(ctx: typer.Context, query: RunQuery, as_json: bool, as_t
 def _print_table(runs: Iterable[AgentRun]) -> None:
     table = Table()
     for name in ("Run", "Started", "Agent", "Framework", "Status", "Duration"):
-        table.add_column(name, no_wrap=name not in ("Agent", "Framework"))
+        # Cut text would end with an ellipsis, which not every console can show.
+        if name in ("Agent", "Framework"):
+            table.add_column(name, overflow="fold")
+        else:
+            table.add_column(name, no_wrap=True, overflow="crop")
     for run in runs:
         trace = RunTrace(run=run)
         table.add_row(
@@ -221,8 +225,8 @@ def _print_table(runs: Iterable[AgentRun]) -> None:
             format_seconds(trace.run_duration.seconds) if trace.run_duration else "-",
         )
     with closed_output():
-        # A file has no width to respect, so nothing needs to be cut there.
-        console.print(table, width=None if is_terminal() else 200)
+        # A file has no width to respect.
+        (console if is_terminal() else Console(width=200)).print(table)
 
 
 def _run_line(run: AgentRun) -> str:
