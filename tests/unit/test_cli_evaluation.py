@@ -48,6 +48,14 @@ def crash(case, run_id):
     raise RuntimeError("the reason")
 
 
+def leave(case, run_id):
+    raise SystemExit(0)
+
+
+async def leave_later(case, run_id):
+    raise SystemExit(0)
+
+
 class Fake:
     name = "fake"
     calls = 0
@@ -137,6 +145,37 @@ def test_crash_without_a_run_is_an_error(invoke) -> None:
     assert "2 with errors" in text
 
 
+@pytest.mark.parametrize("target", ["agent:leave", "agent:leave_later"])
+def test_agent_that_exits_is_not_a_success(invoke, tmp_path, target) -> None:
+    text = invoke("test", "suite.json", "--target", target, code=1).stdout
+    assert "2 with errors" in text and "raised SystemExit" in text
+    (tmp_path / "script_without_guard.py").write_text("raise SystemExit(0)")
+    for command in ("test", "evaluate"):
+        result = invoke(command, "suite.json", "--target", "script_without_guard:run", code=2)
+        assert "SystemExit" in result.stderr
+
+
+@pytest.mark.parametrize("url", [":memory:", "sqlite://", "sqlite:///:memory:"])
+def test_in_memory_database_is_refused(project, monkeypatch, url) -> None:
+    options = ["test", "suite.json", "--target", f"{project}:good"]
+    result = runner.invoke(app, ["--database-url", url, *options])
+    assert (result.exit_code, "in-memory" in result.stderr) == (2, True)
+    monkeypatch.setenv("AGENTGUARD_DATABASE_URL", url)
+    assert runner.invoke(app, options).exit_code == 2
+
+
+def test_metadata_is_not_rewritten(invoke) -> None:
+    values = {"version": "1.10", "commit": "12e4567", "x": "NaN", "n": "[1]", "zero": "007"}
+    options = [item for pair in values.items() for item in ("--metadata", "=".join(pair))]
+    document = evaluate(invoke, "agent:good", *options, "--metadata", "ok=true")
+    assert document["info"]["metadata"] == {**values, "ok": True}
+
+
+def test_unreadable_database_is_not_a_regression(invoke, tmp_path) -> None:
+    (tmp_path / "db.sqlite").write_bytes(b"not a database" * 100)
+    invoke("compare", "a", "b", code=2)
+
+
 def test_selection(invoke) -> None:
     text = invoke("test", "suite.json", "--target", "agent:bad", "--tag", "math").stdout
     assert "1 case: 1 passed" in text
@@ -165,7 +204,8 @@ def test_recorded_runs(invoke, tmp_path) -> None:
         invoke("test", "suite.json", *wrong, code=2)
     twice = ["--runs", "runs.json", "--run", f"sum={ids[0]}"]
     assert "several runs" in invoke("test", "suite.json", *twice, code=2).stderr
-    for content in ("[", "[]", '{"sum": 1}'):
+    repeated = f'{{"sum": "{ids[0]}", "sum": "{ids[1]}"}}'
+    for content in ("[", "[]", '{"sum": 1}', repeated):
         (tmp_path / "runs.json").write_text(content)
         invoke("test", "suite.json", "--runs", "runs.json", code=2)
 

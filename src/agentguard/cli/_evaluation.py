@@ -35,7 +35,7 @@ from agentguard.cli._render_evaluation import (
     render_evaluation,
     render_summary,
 )
-from agentguard.config import DATABASE_URL_ENV
+from agentguard.config import DATABASE_URL_ENV, IN_MEMORY_DATABASE_URL
 from agentguard.evaluation import (
     AsyncEvaluationRunner,
     Comparison,
@@ -61,6 +61,7 @@ from agentguard.testing import (
     DefinitionError,
     SuiteSummary,
 )
+from agentguard.testing.cases import unique_keys
 
 _Target = Annotated[
     str | None,
@@ -219,7 +220,7 @@ def evaluate(
     Exits with 0 if the evaluation was completed, whatever its results are.
     """
     table = load_pricing(pricing)
-    described = parse_metadata(metadata or [])
+    described = parse_metadata(metadata or [], exact=True)
     with _user_code(ctx, as_json):
         cases = _load_dataset(dataset, functions)
         source = _Source.of(target, run, runs, concurrency, timeout, cases)
@@ -287,10 +288,10 @@ def compare(
     """Compare an evaluation with a baseline.
 
     Exits with 1 if there is a regression, and with 3 if there is none but not
-    everything could be compared.
+    everything could be compared. Every other failure is 2.
     """
     tolerances = _parse_tolerances(tolerance or [])
-    with open_storage(database_url(ctx), create_evaluation_store) as store, _errors():
+    with open_storage(database_url(ctx), create_evaluation_store, 2) as store, _errors(2):
         old, new = store.resolve(baseline), store.resolve(current)
         result = compare_evaluations(
             old,
@@ -437,11 +438,11 @@ def _load_runs(items: list[str], path: Path | None) -> dict[str, UUID]:
     result: dict[str, UUID] = {}
     if path is not None:
         try:
-            document = json.loads(path.read_bytes())
+            document = json.loads(path.read_bytes(), object_pairs_hook=unique_keys)
         except OSError as exc:
             fail(f"cannot read {path}: {exc.strerror}", code=2)
         except (ValueError, RecursionError):
-            fail(f"{path} is not valid JSON", code=2)
+            fail(f"{path} is not valid JSON or repeats a case ID", code=2)
         if not isinstance(document, dict) or not all(
             isinstance(value, str) for value in document.values()
         ):
@@ -462,6 +463,8 @@ def _load_runs(items: list[str], path: Path | None) -> dict[str, UUID]:
 def _user_code(ctx: typer.Context, as_json: bool) -> Iterator[None]:
     """Prepare for modules of the user, which may print and open the configured database."""
     url, previous = database_url(ctx), os.environ.get(DATABASE_URL_ENV)
+    if (url or previous or "").strip() in (":memory:", "sqlite://", IN_MEMORY_DATABASE_URL):
+        fail("an in-memory database is not shared with your agent; use a file", code=2)
     directory = os.getcwd()
     added = directory not in sys.path
     if added:
@@ -475,6 +478,8 @@ def _user_code(ctx: typer.Context, as_json: bool) -> Iterator[None]:
                 yield
         else:
             yield
+    except SystemExit as exc:  # Its code could be 0, which would look like a success.
+        fail(f"the evaluated code ended the process with {exc.code!r}")
     finally:
         if added and directory in sys.path:
             sys.path.remove(directory)
@@ -491,7 +496,7 @@ def _import(reference: str, label: str) -> Any:
         fail(f"the {label} must be MODULE:NAME: {reference}", code=2)
     try:
         value: Any = importlib.import_module(module)
-    except Exception as exc:  # The module is code of the user and can raise anything.
+    except (Exception, SystemExit) as exc:  # The module is code of the user and can raise anything.
         fail(f"cannot import {module}: {type(exc).__name__}: {exc}", code=2)
     try:
         for part in name.split("."):
@@ -539,13 +544,13 @@ def _definitions(path: Path) -> Iterator[None]:
 
 
 @contextmanager
-def _errors() -> Iterator[None]:
+def _errors(code: int = 1) -> Iterator[None]:
     try:
         yield
     except StorageNotFoundError as exc:
         fail(str(exc), code=2)
     except (StorageError, DefinitionError) as exc:
-        fail(str(exc))
+        fail(str(exc), code=code)
 
 
 def _select(dataset: Dataset, ids: list[str], tags: list[str]) -> Iterable[AgentTestCase]:

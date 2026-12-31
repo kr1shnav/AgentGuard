@@ -35,13 +35,14 @@ def fail(message: str, *, code: int = 1) -> NoReturn:
 def open_storage(
     database_url: str | None,
     create: Callable[[StorageConfig | None], Any] = create_storage_backend,
+    error_code: int = 1,
 ) -> Iterator[Any]:
     """Open the storage which ``create`` returns for the configured database."""
     try:
         config = StorageConfig(database_url) if database_url is not None else None
         backend: StorageBackend = create(config)
     except (StorageError, ValueError) as exc:
-        fail(str(exc))
+        fail(str(exc), code=error_code)
     try:
         yield backend
     finally:
@@ -73,8 +74,14 @@ def echo_json(document: Any) -> None:
     typer.echo(json.dumps(document, indent=2))
 
 
-def parse_metadata(values: list[str], label: str = "metadata") -> dict[str, Any]:
-    """Read ``KEY=VALUE`` items. Lists and objects stay text."""
+def parse_metadata(
+    values: list[str], label: str = "metadata", *, exact: bool = False
+) -> dict[str, Any]:
+    """Read ``KEY=VALUE`` items. Lists and objects stay text.
+
+    With ``exact`` so does everything that JSON would write differently, such as
+    the version 1.10 or the commit 12e4567.
+    """
     result = {}
     for item in values:
         key, separator, text = item.partition("=")
@@ -84,8 +91,16 @@ def parse_metadata(values: list[str], label: str = "metadata") -> dict[str, Any]
             value = json.loads(text)
         except (ValueError, RecursionError):
             value = text
-        result[key] = text if isinstance(value, (list, dict)) else value
+        is_text = isinstance(value, (list, dict)) or (exact and _written(value) != text)
+        result[key] = text if is_text else value
     return result
+
+
+def _written(value: Any) -> str | None:
+    try:
+        return json.dumps(value, allow_nan=False)
+    except ValueError:
+        return None
 
 
 def load_pricing(path: Path | None) -> PricingTable | None:

@@ -255,7 +255,7 @@ def parse_definition(
     try:
         data = json.loads(
             text.decode("utf-8-sig") if isinstance(text, bytes) else text,
-            object_pairs_hook=_unique_keys,
+            object_pairs_hook=unique_keys,
         )
     except UnicodeDecodeError:
         raise DefinitionError(source, ["not UTF-8"]) from None
@@ -285,7 +285,7 @@ def digest(value: Any) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result = dict(pairs)
     if len(result) != len(pairs):
         keys = [key for key, _ in pairs]
