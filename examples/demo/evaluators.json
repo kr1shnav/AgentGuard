@@ -1,0 +1,6 @@
+{
+  "evaluators": [
+    {"type": "phrase_coverage"},
+    {"type": "tool_selection"}
+  ]
+}

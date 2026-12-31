@@ -1,0 +1,33 @@
+{
+  "name": "research-assistant",
+  "version": "1",
+  "cases": [
+    {
+      "id": "mirror-width",
+      "description": "Needs a fact that only the document has.",
+      "input": "How wide is the main mirror of the telescope?",
+      "expected_output": "2.4 metres",
+      "output_match": "contains",
+      "expected_tools": ["search_documents", "read_document"],
+      "reference_phrases": ["2.4 metres"],
+      "assertions": [{"type": "no_failures"}]
+    },
+    {
+      "id": "guided-tours",
+      "description": "The first document was removed; the agent must recover.",
+      "input": "When do guided tours for visitors start?",
+      "expected_output": "Saturday at 14:00",
+      "output_match": "contains",
+      "expected_tools": ["search_documents", "read_document"],
+      "reference_phrases": ["Saturday", "14:00"],
+      "assertions": [{"type": "no_failures", "allow_recovered": true}]
+    },
+    {
+      "id": "live-wind",
+      "description": "The weather station never answers, so the run must fail.",
+      "input": "How strong is the wind on the summit right now?",
+      "expected_status": "failed",
+      "expected_tools": ["read_weather_station"]
+    }
+  ]
+}
