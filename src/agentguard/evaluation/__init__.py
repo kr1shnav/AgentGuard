@@ -34,8 +34,10 @@ from agentguard.evaluation.evaluators import (
     Reliability,
     TokenOverlap,
     ToolSelection,
+    arun_evaluator,
     load_evaluators,
     load_evaluators_file,
+    run_evaluator,
 )
 from agentguard.evaluation.judge import (
     AsyncJudgeModel,
@@ -119,9 +121,11 @@ __all__ = [
     "Tolerances",
     "ToolSelection",
     "Verdict",
+    "arun_evaluator",
     "compare_evaluations",
     "create_evaluation_store",
     "load_dataset",
     "load_evaluators",
     "load_evaluators_file",
+    "run_evaluator",
 ]
