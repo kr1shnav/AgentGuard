@@ -1,6 +1,17 @@
 """Scores for recorded agent executions, their aggregates, and comparisons."""
 
 from agentguard.evaluation.evaluator import Evaluator
+from agentguard.evaluation.evaluators import (
+    Efficiency,
+    ExactMatch,
+    ForbiddenContent,
+    PhraseCoverage,
+    Reliability,
+    TokenOverlap,
+    ToolSelection,
+    load_evaluators,
+    load_evaluators_file,
+)
 from agentguard.evaluation.results import (
     CostAggregate,
     DatasetInfo,
@@ -22,18 +33,27 @@ from agentguard.evaluation.results import (
 __all__ = [
     "CostAggregate",
     "DatasetInfo",
+    "Efficiency",
     "EvaluatedCase",
     "Evaluation",
     "EvaluationInfo",
     "EvaluationSummary",
     "Evaluator",
     "EvaluatorInfo",
+    "ExactMatch",
     "FigureAggregate",
+    "ForbiddenContent",
     "JudgeUsage",
     "ModelCall",
+    "PhraseCoverage",
+    "Reliability",
     "Score",
     "ScoreAggregate",
     "ScoreOrigin",
     "ScoreStatus",
     "SummaryBuilder",
+    "TokenOverlap",
+    "ToolSelection",
+    "load_evaluators",
+    "load_evaluators_file",
 ]

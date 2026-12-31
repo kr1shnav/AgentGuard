@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from pydantic import (
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     NonNegativeInt,
@@ -27,7 +28,14 @@ from agentguard.observability.pricing import Amount, sum_amounts
 from agentguard.testing import CaseResult, CaseStatus, SuiteSummary
 from agentguard.testing.cases import digest
 
-UnitInterval = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+
+def _not_bool(value: Any) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("must be a number")
+    return value
+
+
+UnitInterval = Annotated[float, BeforeValidator(_not_bool), Field(ge=0, le=1, allow_inf_nan=False)]
 
 
 class _Frozen(BaseModel):

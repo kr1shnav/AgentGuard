@@ -51,6 +51,7 @@ def summarize(*cases):
         {"value": None, "status": "scored"},
         {"value": 0.5, "status": "error"},
         {"value": 0.5, "threshold": 2},
+        {"value": 0.5, "threshold": True},
     ],
 )
 def test_invalid_scores(fields) -> None:
