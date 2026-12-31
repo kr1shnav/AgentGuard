@@ -30,6 +30,7 @@ from agentguard.cli._common import (
     printable,
     shown_items,
 )
+from agentguard.cli._doctor import doctor
 from agentguard.cli._evaluation import COMMANDS
 from agentguard.cli._find import RUN_HELP, SHORT_ID, find_evaluations_of_run, find_run_id
 from agentguard.cli._render import format_seconds, render_metrics, render_trace
@@ -410,6 +411,7 @@ def _write_file(path: Path, write: Any) -> None:
 
 
 app.command("run-stats")(run_stats)
+app.command("doctor")(doctor)
 for _name, _command in COMMANDS.items():
     app.command(_name)(_command)
 
