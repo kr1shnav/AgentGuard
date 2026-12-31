@@ -124,7 +124,7 @@ for score in run_evaluator(Brevity(), AgentTestCase(id="a"), execution):
 brevity True deterministic
 ```
 
-The fields are recorded with every evaluation as its configuration, so do not put credentials in them. Change `version` when the same execution would get another score. An exception becomes a score with the status `error` and does not stop the evaluation.
+The fields are recorded with every evaluation as its configuration, so do not put credentials in them. Change `version` when the same execution would get another score. An evaluator that calls a model must set `origin = ScoreOrigin.MODEL`; otherwise it cannot be disabled and its scores look computed. An exception becomes a score with the status `error` and does not stop the evaluation.
 
 ## Model judges
 
@@ -229,7 +229,7 @@ model example-judge temperature=0
 ### Model calls, cost, and privacy
 
 - No model is called unless you pass `allow_model_calls=True` or `--allow-model-calls`. Otherwise the scores of judges are `unavailable`. Tests never call one.
-- `AGENTGUARD_DISABLE_MODEL_CALLS=1` disables all judges whatever the code says, for example in CI.
+- `AGENTGUARD_DISABLE_MODEL_CALLS=1` disables all judges whatever the code says, for example in CI. Only an empty value, `0`, `false`, `no`, and `off` leave them enabled.
 - Usage, reported cost, and the number of calls are recorded separately from those of the agent, also for unusable answers.
 - A judge sends the output, and what the table above includes, to the provider of your model. This is the only part of AgentGuard that sends anything anywhere.
 - A judge returns a score. It cannot change the recorded run, and its call is not part of it. If you enabled tracing for the whole process, as LangSmith does, that tracing still sees the call.

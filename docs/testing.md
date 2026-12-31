@@ -125,11 +125,11 @@ def run_agent(case, run_id):
 ```
 
 - `case.input` can be any JSON value, and `case.config` has settings for the target. What they mean is up to you.
-- An exception is not an error of the test, because a case can expect a failed run. The run decides. If no run was recorded, or the run is completed although the target raised, the case has the status `error`.
+- An exception, including `SystemExit`, is not an error of the test, because a case can expect a failed run. The run decides. If no run was recorded, or the run is completed although the target raised, the case has the status `error`.
 - The recorded run must be complete when the target returns. Close or flush an asynchronous storage which the target opened itself.
 - A target can return `AgentOutput(value)`. The value is then checked instead of the recorded output, for example if the adapter does not store content.
 
-`agentguard test` imports the module from the current directory and calls the function. `--database-url` applies to the module too, through `AGENTGUARD_DATABASE_URL`; `create_storage_backend()` without arguments uses it.
+`agentguard test` imports the module from the current directory and calls the function. `--database-url` applies to the module too, through `AGENTGUARD_DATABASE_URL`; `create_storage_backend()` without arguments uses it. It must be a file, because an in-memory database is not shared.
 
 ## In Python
 
@@ -257,7 +257,7 @@ agentguard test suite.json --runs runs.json
 
 ## Command
 
-`agentguard test SUITE` accepts a suite or a [dataset](datasets.md). `--case` and `--tag` select cases, `--concurrency` and `--timeout` apply to asynchronous targets, and `--json` prints one JSON document. In that case, everything the agent prints goes to standard error.
+`agentguard test SUITE` accepts a suite or a [dataset](datasets.md). `--case` and `--tag` select cases, `--concurrency` and `--timeout` apply to asynchronous targets, and `--json` prints one JSON document. In that case, everything the agent prints from Python goes to standard error; the output of programs that it starts does not.
 
 ```shell
 agentguard --database-url support.sqlite test suite.json --target support_agent:run_new_agent --tag money

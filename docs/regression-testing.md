@@ -50,7 +50,7 @@ The pass rate is the same, but another case fails. A case that got worse is ther
 | --- | --- |
 | 0 | No regression, and everything the baseline knows was compared |
 | 1 | A metric or a case is worse |
-| 2 | Wrong option, or no such evaluation |
+| 2 | Wrong option, no such evaluation, or an unreadable database |
 | 3 | No regression was found, but not everything could be compared |
 
 ## Verdicts
@@ -76,6 +76,8 @@ Each metric covers the cases that have a value on both sides. If values of the b
 | `EVALUATOR/CRITERION` | Mean score | higher |
 
 A case that passed and now has the status `error` is a regression, because the baseline proves that it can be executed.
+
+A comparison is conclusive only if at least one case passed or failed in both evaluations. Two evaluations of an agent that never starts are not "unchanged".
 
 ## Tolerances
 
@@ -150,7 +152,7 @@ Evaluations are in the database of the traces, in tables of their own (`evaluati
 
 Only a complete evaluation can be a baseline. Setting a name again moves it. `store.delete` refuses to delete a baseline; remove its name first with `store.delete_baseline`.
 
-Results quote inputs and outputs unless the evaluation was made with `--no-content` or `include_content=False`.
+Results quote inputs and outputs unless the evaluation was made with `--no-content` or `include_content=False`. The configuration of the evaluators is always stored.
 
 ## In CI
 

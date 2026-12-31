@@ -105,6 +105,6 @@ A JSONL file is then read line by line while the evaluation runs. If it was chan
 
 ## Large datasets
 
-- Pass `keep_cases=False` to the runner and give it a store. Results are written after each case, and `store.iter_cases` reads them in batches.
+- Pass `keep_cases=False` to the runner and give it a store. Results are written after each case, which takes about 10 ms, and `store.iter_cases` reads them in batches.
 - An interrupted evaluation keeps the results it has and is shown as incomplete.
 - Memory still grows a little with the number of cases, because aggregates and comparisons need the figures of each.

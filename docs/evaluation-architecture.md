@@ -28,7 +28,7 @@ flowchart LR
 
 - Tracing does not know that testing exists. No adapter, event, or storage protocol changes.
 - Testing does not import evaluation.
-- Neither imports an integration or names a framework. They see stored traces only, so every adapter, including custom ones, can be tested.
+- Neither imports a framework or an adapter. They see stored traces only, so every adapter, including custom ones, can be tested. The only exception is the optional judge model for LangChain, which imports LangChain when it is created.
 - Nothing here writes to a run or its events. Results are stored in tables of their own.
 
 ## Execution
@@ -46,7 +46,7 @@ An `Execution` is what checks and evaluators look at: a `RunTrace`, its `RunMetr
 A value that was not recorded is absent, never empty or zero. This decides several results:
 
 - Output is absent with `capture_io=False`, and for a run which did not complete.
-- `is_whole` is false if the run did not end, or the trace or the adapter indicates a missing event. Limits on tokens and cost then cannot pass.
+- `is_whole` is false if the run did not end, or the trace or the adapter indicates a missing event, such as a gap, a completed run without its last event, or an operation in it that never ended. Limits on tokens and cost then cannot pass.
 - `tool_calls_complete` is false if tool calls could have happened without being recorded: the run did not finish, events are missing, or a step was observed only when it finished. A recorded call then still proves that a tool was called, but a missing one does not prove that it was not.
 - Token, cost, and duration figures are used only if they cover the whole run.
 
@@ -94,7 +94,7 @@ A target can return `AgentOutput(value)`. Its value is then the output that is c
 
 Recorded runs are checked without a target, by a mapping of case IDs to run IDs.
 
-One failing case never stops the others. Storage failures and cancellation do. The asynchronous runner executes a bounded number of cases concurrently and reports them in the order of the suite. It can limit the time of each call of the target.
+One failing case never stops the others, even if the agent calls `sys.exit` or cancels itself. Storage failures and cancellation from outside do. The asynchronous runner executes a bounded number of cases concurrently and reports them in the order of the suite. It can limit the time of each call of the target.
 
 ## Evaluators and scores
 
@@ -108,13 +108,13 @@ A deterministic score is reproducible. It is not thereby a measure of quality: w
 
 A `JudgeModel` has one method, which takes a prompt and returns text with the usage that the provider reported. The judge builds the prompt from criteria, validates the answer strictly, and converts it to a score with `origin: model`. AgentGuard ships an implementation for LangChain chat models, which covers most providers with an extra that already exists. The user constructs the model, so AgentGuard never handles a credential.
 
-Judges are off unless a runner is given `allow_model_calls=True`, and `AGENTGUARD_DISABLE_MODEL_CALLS` overrides that. A malformed answer is an `error`, never a guessed score. A judge returns a score and has no access to the trace storage.
+Judges are off unless a runner is given `allow_model_calls=True`, and `AGENTGUARD_DISABLE_MODEL_CALLS` overrides that. Both apply to every evaluator with the origin `model`. A malformed answer is an `error`, never a guessed score. A judge returns a score and has no access to the trace storage.
 
 ## Datasets
 
 A `Dataset` is an iterable of cases with a name and a version. A suite is a dataset, so a JSON dataset and a JSON suite are the same file. A JSONL dataset is read line by line. It is validated completely before the first execution, because a typo in line 900 should not be discovered after 899 paid executions.
 
-The fingerprint of a dataset is a hash over its cases. It does not depend on the file format, or on names and descriptions.
+The fingerprint of a dataset is a hash over its cases. It does not depend on the file format, or on names, descriptions, and tags.
 
 ## Baselines and comparison
 
@@ -126,7 +126,7 @@ Comparison pairs cases by ID. A difference is an `improvement` or a `regression`
 
 Evaluations are stored in the database of the traces, in three tables of their own that are created on first use. `EvaluationStore` is a separate protocol, and `StorageBackend` is unchanged: other backends stay valid, and earlier versions can still use the database.
 
-Every result is written as soon as its case is evaluated, so memory need not grow with the results and an interrupted evaluation remains visible as incomplete. It cannot be a baseline.
+Every result is written before the next one, in the order of the dataset, so results need not stay in memory and an interrupted evaluation remains visible as incomplete. With concurrency, an interruption also loses finished cases that waited for an earlier one, at most one less than the limit. One transaction per case costs about 10 ms, which is little compared with an agent. Writes are repeated for a limited time while the database is locked. It cannot be a baseline.
 
 An evaluation refers to its runs by ID without a foreign key. Deleting a run does not change a result which has already been reported.
 
@@ -138,7 +138,7 @@ A target or evaluator is named as `MODULE:NAME` and imported, so it runs with th
 
 ## Privacy
 
-Results can quote inputs and outputs, which is what makes a failure understandable. They do so only in the fields `expected`, `actual`, and `details`; `message` contains none. `include_content=False` leaves those fields out before anything is stored. Content that was not captured is not available to evaluators either.
+Results can quote inputs and outputs, which is what makes a failure understandable. They do so only in the fields `expected`, `actual`, and `details`; `message` contains none. `include_content=False` leaves those fields out before anything is stored. Case IDs, tags, names of tools and agents, the metadata of the dataset, and the configuration of evaluators remain, including the patterns of `forbidden_content` and the instructions of a judge. Content that was not captured is not available to evaluators either.
 
 No package makes network calls, except a judge through the model that the user supplies.
 
