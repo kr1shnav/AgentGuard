@@ -27,7 +27,7 @@ from agentguard.storage.protocol import StorageBackend
 from agentguard.testing.assertion import CustomAssertion, run_check
 from agentguard.testing.cases import AgentTestCase, AgentTestSuite
 from agentguard.testing.execution import Execution, aload_execution, load_execution
-from agentguard.testing.results import CaseResult, CaseStatus, SuiteResult, combine
+from agentguard.testing.results import CaseResult, CaseStatus, SuiteResult, combine, excerpt
 
 Target = Callable[[AgentTestCase, UUID], Any]
 AsyncTarget = Callable[[AgentTestCase, UUID], Awaitable[Any]]
@@ -53,10 +53,11 @@ class Executed(NamedTuple):
 
 
 class _Outcome(NamedTuple):
-    """What a target returned, or the type of the exception that it raised."""
+    """What a target returned, or the type and message of the exception that it raised."""
 
     returned: Any = None
     error: str | None = None
+    text: str | None = None
 
 
 def check_execution(
@@ -294,7 +295,11 @@ async def _acall(
 def _failure(error: Exception) -> _Outcome:
     if isinstance(error, StorageError) and not isinstance(error, StorageNotFoundError):
         raise error
-    return _Outcome(error=type(error).__name__)
+    try:
+        text = excerpt(str(error)) or None
+    except Exception:  # The class of the exception can be anything.
+        text = None
+    return _Outcome(error=type(error).__name__, text=text)
 
 
 def _copy_case(case: AgentTestCase) -> AgentTestCase:
@@ -317,6 +322,19 @@ def _conclude(
     outcome: _Outcome | None = None,
 ) -> Executed:
     """Check a case. ``outcome`` is ``None`` for a run that was recorded before."""
+    executed = _check(case, run_id, execution, outcome)
+    if outcome is None or outcome.text is None:
+        return executed
+    result = executed.result.model_copy(update={"target_error_text": outcome.text})
+    return executed._replace(result=result)
+
+
+def _check(
+    case: AgentTestCase,
+    run_id: UUID | None,
+    execution: Execution | None,
+    outcome: _Outcome | None,
+) -> Executed:
     target_error = outcome.error if outcome else None
     if execution is None:
         if run_id is None:

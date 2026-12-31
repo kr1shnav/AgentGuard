@@ -31,6 +31,8 @@ def render_case(case: EvaluatedCase) -> Iterator[str]:
     )
     if result.error:
         yield f"  {result.error}"
+    if result.target_error_text and case.status != "passed":
+        yield f"  {result.target_error}: {result.target_error_text}"
     for check in result.checks:
         if check.status is CheckStatus.PASSED:
             continue

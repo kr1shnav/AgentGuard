@@ -163,7 +163,8 @@ def test_exceptions_of_targets(execute, raised, status, expected, outcome) -> No
     assert result.run_status is status
     assert result.target_error == ("KeyError" if raised else None)
     assert (result.error is not None) == (raised and status is RunStatus.COMPLETED)
-    assert "secret" not in result.model_dump_json()
+    assert result.target_error_text == ("'secret'" if raised else None)
+    assert "secret" not in result.without_content().model_dump_json()
 
 
 def test_missing_run_is_an_error_and_other_cases_continue(execute) -> None:

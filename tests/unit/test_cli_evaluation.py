@@ -45,7 +45,7 @@ async def later(case, run_id):
 
 
 def crash(case, run_id):
-    raise RuntimeError("no")
+    raise RuntimeError("the reason")
 
 
 class Fake:
@@ -131,6 +131,9 @@ def test_test_json_is_the_only_standard_output(invoke) -> None:
 def test_crash_without_a_run_is_an_error(invoke) -> None:
     text = invoke("test", "suite.json", "--target", "agent:crash", code=1).stdout
     assert "ERROR sum" in text and "raised RuntimeError" in text
+    assert "RuntimeError: the reason" in text
+    hidden = invoke("test", "suite.json", "--target", "agent:crash", "--no-content", code=1)
+    assert "the reason" not in hidden.stdout
     assert "2 with errors" in text
 
 

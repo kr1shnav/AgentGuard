@@ -63,6 +63,7 @@ class CaseResult(BaseModel):
     although the run is completed.
     ``target_error`` is the type of the exception that the agent raised, which
     is not an error of the test: the case may expect a failed run.
+    ``target_error_text`` is its message, which can contain content.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -78,11 +79,12 @@ class CaseResult(BaseModel):
     figures: Figures = Field(default_factory=Figures)
     error: str | None = None
     target_error: str | None = None
+    target_error_text: str | None = None
 
     def without_content(self) -> Self:
         """Return the result without inputs, outputs, and tool data."""
         checks = tuple(check.without_content() for check in self.checks)
-        return self.model_copy(update={"checks": checks})
+        return self.model_copy(update={"checks": checks, "target_error_text": None})
 
 
 class SuiteSummary(BaseModel):
