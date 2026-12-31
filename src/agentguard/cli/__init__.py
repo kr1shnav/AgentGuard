@@ -14,10 +14,12 @@ import typer
 from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from agentguard.cli._common import (
     JsonOption,
     PricingOption,
+    closed_output,
     database_url,
     echo,
     echo_json,
@@ -26,10 +28,12 @@ from agentguard.cli._common import (
     open_storage,
     parse_metadata,
     parse_run_id,
+    printable,
 )
 from agentguard.cli._evaluation import COMMANDS
 from agentguard.cli._render import render_metrics, render_trace
 from agentguard.core.enums import RunStatus
+from agentguard.core.models import AgentRun
 from agentguard.observability import (
     ExportFormat,
     RunTrace,
@@ -150,15 +154,11 @@ def list_runs(
         try:
             run_ids = storage.list_run_ids()
             if not run_ids:
-                console.print("No persisted runs found.")
+                echo("No persisted runs found.")
                 return
-            console.print("Persisted runs:")
+            echo("Persisted runs:")
             for run_id in run_ids:
-                run = storage.get_run(run_id)
-                console.print(
-                    f"Run ID {run.id} | Agent {run.agent_name} | Status {run.status} | "
-                    f"Started {run.started_at.isoformat() if run.started_at else '-'}"
-                )
+                echo(_run_line(storage.get_run(run_id)))
         except StorageError as exc:
             fail(str(exc))
 
@@ -183,12 +183,16 @@ def _list_matching_runs(ctx: typer.Context, given: dict[str, Any], as_json: bool
     if not page.runs:
         echo("No matching runs on this page." if page.total else "No matching runs found.")
     for run in page.runs:
-        echo(
-            f"Run ID {run.id} | Agent {run.agent_name} | Status {run.status} | "
-            f"Started {run.started_at.isoformat() if run.started_at else '-'}"
-        )
+        echo(_run_line(run))
     if page.runs:
         echo(f"Runs {page.offset + 1}-{page.offset + len(page.runs)} of {page.total}")
+
+
+def _run_line(run: AgentRun) -> str:
+    return (
+        f"Run ID {run.id} | Agent {printable(run.agent_name)} | Status {run.status} | "
+        f"Started {run.started_at.isoformat() if run.started_at else '-'}"
+    )
 
 
 @app.command("show-run")
@@ -204,12 +208,13 @@ def show_run(ctx: typer.Context, run_id: str = typer.Argument(..., help="Agent r
             fail(str(exc))
         table = Table("Field", "Value", title="Agent run")
         table.add_row("ID", str(run.id))
-        table.add_row("Agent", run.agent_name)
+        table.add_row("Agent", Text(printable(run.agent_name)))
         table.add_row("Status", str(run.status))
         table.add_row("Started", run.started_at.isoformat() if run.started_at else "-")
         table.add_row("Finished", run.finished_at.isoformat() if run.finished_at else "-")
-        table.add_row("Metadata", repr(run.metadata))
-        console.print(table)
+        table.add_row("Metadata", Text(printable(repr(run.metadata))))
+        with closed_output():
+            console.print(table)
 
 
 @app.command("show-trace")
@@ -226,12 +231,12 @@ def show_trace(
         except StorageError as exc:
             fail(str(exc))
         if not trace.events:
-            console.print(f"No events recorded for run {parsed_id}.")
+            echo(f"No events recorded for run {parsed_id}.")
             return
-        console.print("Trace events:")
+        echo("Trace events:")
         for event in trace.events:
-            console.print(
-                f"Sequence {event.sequence} | Type {event.event_type} | "
+            echo(
+                f"Sequence {event.sequence} | Type {printable(event.event_type)} | "
                 f"Timestamp {event.timestamp.isoformat()} | Event ID {event.id} | "
                 f"Step ID {event.step_id or '-'}"
             )
@@ -308,7 +313,7 @@ def export(
     """Export a run with its spans, metrics, failures, and events."""
     parsed_id = parse_run_id(run_id)
     table = load_pricing(pricing)
-    if output is not None and output.exists() and not force:
+    if output is not None and output.is_file() and not force:
         fail(f"file exists: {output}; use --force to replace it", code=2)
 
     def write(stream: Any) -> None:
@@ -324,8 +329,12 @@ def export(
 
     with _storage(database_url(ctx)) as storage, _run_errors(parsed_id):
         if output is None:
-            write(sys.stdout)
+            with closed_output():
+                write(sys.stdout)
+                sys.stdout.flush()
             return
+        if output.is_dir():
+            fail(f"{output} is a directory; name a file", code=2)
         try:
             _write_file(output, write)
         except OSError as exc:

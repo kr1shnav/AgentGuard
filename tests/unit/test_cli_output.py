@@ -1,0 +1,106 @@
+"""Output of stored text, and into files, pipes, and consoles of any kind."""
+
+import os
+import subprocess
+import sys
+
+import pytest
+from typer.testing import CliRunner
+
+from agentguard.cli import app
+from agentguard.core.models import TraceEvent
+from agentguard.storage import SQLiteStorageBackend
+from tests.unit.test_run_queries import START, add_run
+
+NAMES = ("[/oops]", "[red]x[/red]", "\u5ba2\u670d \U0001f916", "a\x1b[31mb", "two\nlines")
+MAIN = "from agentguard.cli import main; main()"
+
+
+@pytest.fixture
+def database(tmp_path):
+    path = tmp_path / "db.sqlite"
+    with SQLiteStorageBackend(path) as storage:
+        for name in NAMES:
+            add_run(storage, agent_name=name, metadata={"note": name})
+    return path
+
+
+def invoke(database, *arguments):
+    return CliRunner().invoke(app, ["--database-url", str(database), *arguments])
+
+
+def execute(database, *arguments, **options):
+    return subprocess.Popen(
+        [sys.executable, "-c", MAIN, "--database-url", str(database), *arguments],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **options,
+    )
+
+
+def run_ids(database):
+    with SQLiteStorageBackend(database) as storage:
+        return {storage.get_run(run_id).agent_name: run_id for run_id in storage.list_run_ids()}
+
+
+def test_one_line_for_each_run_whatever_its_name(database) -> None:
+    lines = invoke(database, "list-runs").stdout.splitlines()
+    assert len(lines) == 1 + len(NAMES)
+    assert any("| Agent [/oops] | Status pending |" in line for line in lines)
+    assert any("| Agent [red]x[/red] |" in line for line in lines)
+    assert "\x1b" not in "".join(lines)
+
+
+def test_show_run_prints_stored_text_literally(database) -> None:
+    for name, run_id in run_ids(database).items():
+        result = invoke(database, "show-run", str(run_id))
+        assert result.exit_code == 0, name
+        assert "\x1b" not in result.stdout
+        if name.startswith("["):
+            assert result.stdout.count(name) == 2
+
+
+def test_console_that_cannot_show_every_character(database) -> None:
+    run_id = str(run_ids(database)[NAMES[2]])
+    environment = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    for arguments in (["list-runs"], ["show-run", run_id]):
+        process = execute(database, *arguments, env=environment)
+        output, errors = process.communicate(timeout=60)
+        assert (process.returncode, errors) == (0, b"")
+        assert b"?? ?" in output
+
+
+@pytest.mark.parametrize("command", ["show-trace", "export"])
+def test_reader_that_stops_early(database, command) -> None:
+    run_id = run_ids(database)[NAMES[0]]
+    with SQLiteStorageBackend(database) as storage:
+        storage.save_events(
+            TraceEvent(run_id=run_id, sequence=number, event_type="custom", timestamp=START)
+            for number in range(1, 3001)
+        )
+    process = execute(database, command, str(run_id))
+    process.stdout.readline()
+    process.stdout.close()
+    errors = process.stderr.read()
+    process.stderr.close()
+    assert process.wait(timeout=60) == 1
+    assert errors == b""
+
+
+def test_unusable_database_is_named(tmp_path) -> None:
+    text = tmp_path / ("long name " * 10 + ".txt")
+    text.write_text("not a database" * 100)
+    (tmp_path / "file").write_text("")
+    for path in (text, tmp_path, tmp_path / "file" / "db.sqlite"):
+        result = invoke(path, "list-runs")
+        assert result.exit_code == 1
+        assert str(path) in result.stderr
+        assert "Traceback" not in result.stderr
+
+
+def test_export_into_a_directory(database, tmp_path) -> None:
+    run_id = str(run_ids(database)[NAMES[0]])
+    for options in ([], ["--force"]):
+        result = invoke(database, "export", run_id, "--output", str(tmp_path), *options)
+        assert result.exit_code == 2
+        assert "is a directory" in result.stderr

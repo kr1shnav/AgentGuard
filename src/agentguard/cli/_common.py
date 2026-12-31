@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -27,7 +29,8 @@ JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON documen
 
 
 def fail(message: str, *, code: int = 1) -> NoReturn:
-    error_console.print(f"[red]Error:[/red] {escape(message)}")
+    # Wrapping would break paths and IDs, which are often copied.
+    error_console.print(f"[red]Error:[/red] {escape(message)}", soft_wrap=True)
     raise typer.Exit(code=code)
 
 
@@ -39,10 +42,15 @@ def open_storage(
 ) -> Iterator[Any]:
     """Open the storage which ``create`` returns for the configured database."""
     try:
-        config = StorageConfig(database_url) if database_url is not None else None
-        backend: StorageBackend = create(config)
-    except (StorageError, ValueError) as exc:
+        config = StorageConfig(database_url) if database_url is not None else StorageConfig()
+    except ValueError as exc:
         fail(str(exc), code=error_code)
+    try:
+        backend: StorageBackend = create(config)
+    except StorageError as exc:
+        fail(f"{exc}: {config.database_url}", code=error_code)
+    except OSError as exc:
+        fail(f"cannot open {config.database_url}: {exc.strerror}", code=error_code)
     try:
         yield backend
     finally:
@@ -60,18 +68,40 @@ def database_url(ctx: typer.Context) -> str | None:
     return ctx.ensure_object(dict).get("database_url")
 
 
+def printable(text: str) -> str:
+    """Return stored text on one line, as far as the output can show it."""
+    text = "".join(char if char.isprintable() else "\ufffd" for char in text)
+    encoding = sys.stdout.encoding or "utf-8"
+    return text.encode(encoding, "replace").decode(encoding)
+
+
 def echo(text: str) -> None:
     """Print stored text without interpreting markup, styles, or control characters."""
-    lines = (
-        "".join(char if char.isprintable() else "\ufffd" for char in line)
-        for line in text.split("\n")
-    )
-    encoding = sys.stdout.encoding or "utf-8"
-    typer.echo("\n".join(lines).encode(encoding, "replace").decode(encoding))
+    with closed_output():
+        typer.echo("\n".join(printable(line) for line in text.split("\n")))
 
 
 def echo_json(document: Any) -> None:
-    typer.echo(json.dumps(document, indent=2))
+    with closed_output():
+        typer.echo(json.dumps(document, indent=2))
+
+
+@contextmanager
+def closed_output() -> Iterator[None]:
+    """Report output that a program such as ``head`` closed in the same way everywhere.
+
+    Click ends the command silently with the exit code 1 for a broken pipe only,
+    but Windows reports an invalid argument.
+    """
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in (errno.EPIPE, errno.EINVAL):
+            raise
+        # The rest of the buffer is written at exit, which would fail once more.
+        with open(os.devnull, "wb") as nowhere:
+            os.dup2(nowhere.fileno(), sys.stdout.fileno())
+        raise BrokenPipeError(errno.EPIPE, "the output was closed") from exc
 
 
 def parse_metadata(
