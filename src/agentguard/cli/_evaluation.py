@@ -29,6 +29,7 @@ from agentguard.cli._common import (
     parse_metadata,
     parse_run_id,
 )
+from agentguard.cli._find import EVALUATION_HELP, find_evaluation
 from agentguard.cli._render_evaluation import (
     render_case,
     render_comparison,
@@ -270,8 +271,8 @@ def evaluate(
 
 def compare(
     ctx: typer.Context,
-    baseline: Annotated[str, typer.Argument(help="Evaluation ID or baseline name.")],
-    current: Annotated[str, typer.Argument(help="Evaluation ID or baseline name.")],
+    baseline: Annotated[str, typer.Argument(help=EVALUATION_HELP)],
+    current: Annotated[str, typer.Argument(help=EVALUATION_HELP)],
     common_cases: Annotated[
         bool,
         typer.Option("--common-cases", help="Compare different datasets by the cases they share."),
@@ -293,7 +294,7 @@ def compare(
     tolerances = _parse_tolerances(tolerance or [])
     stored = open_storage(database_url(ctx), create_evaluation_store, 2, reading=True)
     with stored as store, _errors(2):
-        old, new = store.resolve(baseline), store.resolve(current)
+        old, new = find_evaluation(store, baseline), find_evaluation(store, current)
         result = compare_evaluations(
             old,
             store.iter_cases(old.info.id),
@@ -315,7 +316,7 @@ def compare(
 
 def show_evaluation(
     ctx: typer.Context,
-    evaluation: Annotated[str, typer.Argument(help="Evaluation ID or baseline name.")],
+    evaluation: Annotated[str, typer.Argument(help=EVALUATION_HELP)],
     failures: Annotated[
         bool, typer.Option("--failures", help="List only the cases that did not pass.")
     ] = False,
@@ -324,7 +325,7 @@ def show_evaluation(
     """Show a stored evaluation with its cases."""
     statuses = [item for item in CaseStatus if item is not CaseStatus.PASSED] if failures else None
     with open_storage(database_url(ctx), create_evaluation_store, reading=True) as store, _errors():
-        found = store.resolve(evaluation)
+        found = find_evaluation(store, evaluation)
         cases = store.iter_cases(found.info.id, statuses)
         if as_json:
             echo_json(_evaluation_document(found, cases))
@@ -372,11 +373,11 @@ def list_evaluations(
 def set_baseline(
     ctx: typer.Context,
     name: Annotated[str, typer.Argument(help="Name of the baseline, such as main.")],
-    evaluation: Annotated[str, typer.Argument(help="Evaluation ID or baseline name.")],
+    evaluation: Annotated[str, typer.Argument(help=EVALUATION_HELP)],
 ) -> None:
     """Give a complete evaluation a baseline name, replacing its previous evaluation."""
     with open_storage(database_url(ctx), create_evaluation_store, reading=True) as store, _errors():
-        found = store.resolve(evaluation)
+        found = find_evaluation(store, evaluation)
         try:
             store.set_baseline(name, found.info.id)
         except ValueError as exc:

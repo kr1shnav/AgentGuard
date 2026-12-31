@@ -8,7 +8,6 @@ from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
-from uuid import UUID
 
 import typer
 from pydantic import ValidationError
@@ -27,10 +26,10 @@ from agentguard.cli._common import (
     load_pricing,
     open_storage,
     parse_metadata,
-    parse_run_id,
     printable,
 )
 from agentguard.cli._evaluation import COMMANDS
+from agentguard.cli._find import RUN_HELP, find_evaluations_of_run, find_run_id
 from agentguard.cli._render import render_metrics, render_trace
 from agentguard.core.enums import RunStatus
 from agentguard.core.models import AgentRun
@@ -72,6 +71,19 @@ def _main(
 
 def _storage(database_url: str | None) -> AbstractContextManager[StorageBackend]:
     return open_storage(database_url, create_storage_backend, reading=True)
+
+
+_RunId = Annotated[str, typer.Argument(help=RUN_HELP)]
+
+
+@contextmanager
+def _run_errors() -> Iterator[None]:
+    try:
+        yield
+    except StorageNotFoundError as exc:  # Deleted in the meantime.
+        fail(str(exc), code=2)
+    except StorageError as exc:
+        fail(str(exc))
 
 
 def _timestamp(value: str | None) -> datetime | None:
@@ -196,16 +208,15 @@ def _run_line(run: AgentRun) -> str:
 
 
 @app.command("show-run")
-def show_run(ctx: typer.Context, run_id: str = typer.Argument(..., help="Agent run UUID.")) -> None:
-    """Show persisted details for one agent run."""
-    parsed_id = parse_run_id(run_id)
-    with _storage(database_url(ctx)) as storage:
-        try:
-            run = storage.get_run(parsed_id)
-        except StorageNotFoundError:
-            fail(f"run not found: {parsed_id}", code=2)
-        except StorageError as exc:
-            fail(str(exc))
+def show_run(ctx: typer.Context, run_id: _RunId, as_json: JsonOption = False) -> None:
+    """Show persisted details for one agent run, and where it was evaluated."""
+    with _storage(database_url(ctx)) as storage, _run_errors():
+        run = storage.get_run(find_run_id(storage, run_id))
+        evaluations = find_evaluations_of_run(database_url(ctx), run.id)
+        if as_json:
+            found = [item.model_dump(mode="json") for item in evaluations]
+            echo_json({**run.model_dump(mode="json"), "evaluations": found})
+            return
         table = Table("Field", "Value", title="Agent run")
         table.add_row("ID", str(run.id))
         table.add_row("Agent", Text(printable(run.agent_name)))
@@ -215,21 +226,19 @@ def show_run(ctx: typer.Context, run_id: str = typer.Argument(..., help="Agent r
         table.add_row("Metadata", Text(printable(repr(run.metadata))))
         with closed_output():
             console.print(table)
+        for item in evaluations:
+            echo(
+                f"Evaluated in {printable(item.evaluation_name)} ({item.evaluation_id}), "
+                f"case {printable(item.case_id)}: {item.status}"
+            )
 
 
 @app.command("show-trace")
-def show_trace(
-    ctx: typer.Context, run_id: str = typer.Argument(..., help="Agent run UUID.")
-) -> None:
+def show_trace(ctx: typer.Context, run_id: _RunId) -> None:
     """Show persisted trace events for one agent run."""
-    parsed_id = parse_run_id(run_id)
-    with _storage(database_url(ctx)) as storage:
-        try:
-            trace = storage.get_trace(parsed_id)
-        except StorageNotFoundError:
-            fail(f"run not found: {parsed_id}", code=2)
-        except StorageError as exc:
-            fail(str(exc))
+    with _storage(database_url(ctx)) as storage, _run_errors():
+        parsed_id = find_run_id(storage, run_id)
+        trace = storage.get_trace(parsed_id)
         if not trace.events:
             echo(f"No events recorded for run {parsed_id}.")
             return
@@ -242,23 +251,9 @@ def show_trace(
             )
 
 
-_RunId = Annotated[str, typer.Argument(help="Agent run UUID.")]
-
-
-@contextmanager
-def _run_errors(run_id: UUID) -> Iterator[None]:
-    try:
-        yield
-    except StorageNotFoundError:
-        fail(f"run not found: {run_id}", code=2)
-    except StorageError as exc:
-        fail(str(exc))
-
-
 def _load(ctx: typer.Context, run_id: str) -> RunTrace:
-    parsed_id = parse_run_id(run_id)
-    with _storage(database_url(ctx)) as storage, _run_errors(parsed_id):
-        return load_trace(storage, parsed_id)
+    with _storage(database_url(ctx)) as storage, _run_errors():
+        return load_trace(storage, find_run_id(storage, run_id))
 
 
 @app.command("inspect-run")
@@ -311,7 +306,6 @@ def export(
     force: Annotated[bool, typer.Option("--force", help="Replace an existing file.")] = False,
 ) -> None:
     """Export a run with its spans, metrics, failures, and events."""
-    parsed_id = parse_run_id(run_id)
     table = load_pricing(pricing)
     if output is not None and output.is_file() and not force:
         fail(f"file exists: {output}; use --force to replace it", code=2)
@@ -327,7 +321,8 @@ def export(
             pricing=table,
         )
 
-    with _storage(database_url(ctx)) as storage, _run_errors(parsed_id):
+    with _storage(database_url(ctx)) as storage, _run_errors():
+        parsed_id = find_run_id(storage, run_id)
         if output is None:
             with closed_output():
                 write(sys.stdout)
