@@ -1,5 +1,13 @@
 """Scores for recorded agent executions, their aggregates, and comparisons."""
 
+from agentguard.evaluation.datasets import (
+    CaseDataset,
+    Dataset,
+    DatasetChangedError,
+    JsonlDataset,
+    SuiteDataset,
+    load_dataset,
+)
 from agentguard.evaluation.evaluator import Evaluator
 from agentguard.evaluation.evaluators import (
     Efficiency,
@@ -42,7 +50,10 @@ from agentguard.evaluation.results import (
 
 __all__ = [
     "AsyncJudgeModel",
+    "CaseDataset",
     "CostAggregate",
+    "Dataset",
+    "DatasetChangedError",
     "DatasetInfo",
     "Efficiency",
     "EvaluatedCase",
@@ -54,6 +65,7 @@ __all__ = [
     "ExactMatch",
     "FigureAggregate",
     "ForbiddenContent",
+    "JsonlDataset",
     "JudgeModel",
     "JudgeRequest",
     "JudgeResponse",
@@ -67,9 +79,11 @@ __all__ = [
     "ScoreAggregate",
     "ScoreOrigin",
     "ScoreStatus",
+    "SuiteDataset",
     "SummaryBuilder",
     "TokenOverlap",
     "ToolSelection",
+    "load_dataset",
     "load_evaluators",
     "load_evaluators_file",
 ]
