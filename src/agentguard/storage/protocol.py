@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from agentguard.core.models import AgentRun, Trace, TraceEvent
-from agentguard.storage.query import RunPage, RunQuery
+from agentguard.storage.query import EventPosition, RunPage, RunQuery, RunStatistics
 
 
 @runtime_checkable
@@ -84,4 +84,22 @@ class QueryableStorage(StorageBackend, Protocol):
         Raises:
             StorageNotFoundError: On the call if no run with ``run_id`` is
                 stored, or during iteration if the run was deleted meanwhile.
+        """
+
+
+@runtime_checkable
+class StatisticsStorage(QueryableStorage, Protocol):
+    """Storage that can also count runs and events without returning them.
+
+    Implementing it is optional; check with ``isinstance`` before use.
+    """
+
+    def run_statistics(self, query: RunQuery) -> RunStatistics:
+        """Return figures of all matching runs. Order and page of the query are ignored."""
+
+    def event_position(self, run_id: UUID) -> EventPosition:
+        """Return the number and the last sequence of the stored events of a run.
+
+        Raises:
+            StorageNotFoundError: If no run with ``run_id`` is stored.
         """

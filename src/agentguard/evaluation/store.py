@@ -11,7 +11,7 @@ from threading import RLock
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import (
     Column,
     ForeignKey,
@@ -78,6 +78,30 @@ _baselines = Table(
     Column("name", String, primary_key=True),
     Column("evaluation_id", String(36), ForeignKey("evaluations.id"), nullable=False),
 )
+
+
+class CasePage(BaseModel):
+    """Cases with their positions, and the number of all matches."""
+
+    model_config = ConfigDict(frozen=True)
+
+    cases: tuple[tuple[int, EvaluatedCase], ...]
+    total: int
+    limit: int
+    offset: int
+
+
+class CaseReference(BaseModel):
+    """Where a run was evaluated."""
+
+    model_config = ConfigDict(frozen=True)
+
+    evaluation_id: UUID
+    evaluation_name: str
+    started_at: datetime
+    case_id: str
+    position: int
+    status: CaseStatus
 
 
 @runtime_checkable
@@ -268,11 +292,99 @@ class SQLiteEvaluationStore:
                 return
             position = rows[-1].position
 
+    def page_cases(
+        self,
+        evaluation_id: UUID,
+        statuses: Iterable[CaseStatus] | None = None,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> CasePage:
+        """Return one page of cases with their positions, and the number of all matches."""
+        _check_page(limit, offset)
+        conditions = [_cases.c.evaluation_id == str(evaluation_id)]
+        if statuses is not None:
+            conditions.append(_cases.c.status.in_([CaseStatus(item).value for item in statuses]))
+        message = f"failed to read cases of evaluation {evaluation_id}"
+        with self._reading(message) as connection:
+            connection.exec_driver_sql("BEGIN")  # The total and the page describe one state.
+            self._check_exists(connection, evaluation_id)
+            total = connection.execute(
+                select(func.count()).select_from(_cases).where(*conditions)
+            ).scalar_one()
+            rows = connection.execute(
+                select(_cases.c.position, _cases.c.result)
+                .where(*conditions)
+                .order_by(_cases.c.position)
+                .limit(limit)
+                .offset(offset)
+            ).all()
+            cases = tuple(
+                (row.position, EvaluatedCase.model_validate(json.loads(row.result))) for row in rows
+            )
+        return CasePage(cases=cases, total=total, limit=limit, offset=offset)
+
+    def get_case(self, evaluation_id: UUID, position: int) -> EvaluatedCase:
+        """Return the case at a position, which counts from zero."""
+        message = f"failed to read case {position} of evaluation {evaluation_id}"
+        with self._reading(message) as connection:
+            self._check_exists(connection, evaluation_id)
+            result = connection.execute(
+                select(_cases.c.result).where(
+                    _cases.c.evaluation_id == str(evaluation_id), _cases.c.position == position
+                )
+            ).scalar()
+            if result is None:
+                raise StorageNotFoundError(f"evaluation {evaluation_id} has no case {position}")
+            return EvaluatedCase.model_validate(json.loads(result))
+
+    def find_run(self, run_id: UUID, limit: int = 50) -> tuple[CaseReference, ...]:
+        """Return where a run was evaluated, the latest evaluation first.
+
+        This reads all stored cases, because runs are not indexed.
+        """
+        _check_page(limit, 0)
+        stored = func.json_extract(_cases.c.result, "$.result.run_id")
+        query = (
+            select(
+                _evaluations.c.id,
+                _evaluations.c.name,
+                _evaluations.c.started_at,
+                _cases.c.case_id,
+                _cases.c.position,
+                _cases.c.status,
+            )
+            .join(_cases, _cases.c.evaluation_id == _evaluations.c.id)
+            # A plain search is much faster than reading every document as JSON.
+            .where(func.instr(_cases.c.result, str(run_id)) > 0, stored == str(run_id))
+            .order_by(_evaluations.c.started_at.desc(), _evaluations.c.id, _cases.c.position)
+            .limit(limit)
+        )
+        with self._reading(f"failed to find the evaluations of run {run_id}") as connection:
+            return tuple(
+                CaseReference(
+                    evaluation_id=row.id,
+                    evaluation_name=row.name,
+                    started_at=row.started_at,
+                    case_id=row.case_id,
+                    position=row.position,
+                    status=row.status,
+                )
+                for row in connection.execute(query)
+            )
+
+    def count(self, name: str | None = None) -> int:
+        """Return the number of evaluations, all of them or those with a name."""
+        query = select(func.count()).select_from(_evaluations)
+        if name is not None:
+            query = query.where(_evaluations.c.name == name)
+        with self._reading("failed to count evaluations") as connection:
+            return connection.execute(query).scalar_one()
+
     def list(
         self, limit: int = 50, offset: int = 0, name: str | None = None
     ) -> tuple[Evaluation, ...]:
-        if not 1 <= limit <= _MAX_INTEGER or not 0 <= offset <= _MAX_INTEGER:
-            raise ValueError("limit must be positive and offset not negative")
+        _check_page(limit, offset)
         query = select(_evaluations).order_by(
             _evaluations.c.started_at.desc(), _evaluations.c.id.desc()
         )
@@ -401,6 +513,11 @@ def _errors(message: str) -> Iterator[None]:
         raise _storage_error(message, exc) from exc
 
 
+def _check_page(limit: int, offset: int) -> None:
+    if not 1 <= limit <= _MAX_INTEGER or not 0 <= offset <= _MAX_INTEGER:
+        raise ValueError("limit must be positive and offset not negative")
+
+
 def _not_stored(evaluation_id: UUID) -> StorageNotFoundError:
     return StorageNotFoundError(f"evaluation {evaluation_id} is not stored")
 
@@ -441,4 +558,10 @@ def _check_name(name: str) -> None:
         raise ValueError("a baseline name must not be a UUID")
 
 
-__all__ = ["EvaluationStore", "SQLiteEvaluationStore", "create_evaluation_store"]
+__all__ = [
+    "CasePage",
+    "CaseReference",
+    "EvaluationStore",
+    "SQLiteEvaluationStore",
+    "create_evaluation_store",
+]

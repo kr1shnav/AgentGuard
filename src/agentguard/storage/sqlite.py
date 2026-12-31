@@ -8,7 +8,7 @@ import math
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import RLock
 from typing import Any, NamedTuple
@@ -28,6 +28,7 @@ from sqlalchemy import (
     delete,
     func,
     insert,
+    literal_column,
     select,
     update,
 )
@@ -36,15 +37,30 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.schema import CreateTable
 
+from agentguard.core.enums import RunStatus
 from agentguard.core.models import AgentRun, Trace, TraceEvent
-from agentguard.storage._sqlite_query import INDEXES, run_conditions, run_order
+from agentguard.storage._sqlite_query import (
+    DAY,
+    INDEXES,
+    KNOWN_DURATION,
+    framework_name,
+    run_conditions,
+    run_order,
+)
 from agentguard.storage.exceptions import (
     StorageError,
     StorageNotFoundError,
     TransientStorageError,
 )
 from agentguard.storage.locations import database_url
-from agentguard.storage.query import RunPage, RunQuery
+from agentguard.storage.query import (
+    DurationSummary,
+    EventPosition,
+    RunGroup,
+    RunPage,
+    RunQuery,
+    RunStatistics,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -78,6 +94,41 @@ class _Write(NamedTuple):
         error = _storage_error(self.message, cause)
         error.__cause__ = cause
         return error
+
+
+class _GroupBuilder:
+    """Add up the groups of an aggregation. Durations are in microseconds."""
+
+    def __init__(self) -> None:
+        self._statuses: dict[RunStatus, int] = {}
+        self._known, self._total = 0, 0.0
+        self._shortest: int | None = None
+        self._longest: int | None = None
+
+    def add(self, row: Any) -> None:
+        status = RunStatus(row.status)
+        self._statuses[status] = self._statuses.get(status, 0) + row.runs
+        if row.known:
+            self._known += row.known
+            self._total += row.total
+            shortest, longest = self._shortest, self._longest
+            self._shortest = row.shortest if shortest is None else min(shortest, row.shortest)
+            self._longest = row.longest if longest is None else max(longest, row.longest)
+
+    def fields(self) -> dict[str, Any]:
+        duration = DurationSummary()
+        if self._shortest is not None and self._longest is not None:
+            duration = DurationSummary(
+                known=self._known,
+                mean_seconds=self._total / self._known / 1_000_000,
+                min_seconds=self._shortest / 1_000_000,
+                max_seconds=self._longest / 1_000_000,
+            )
+        return {
+            "total": sum(self._statuses.values()),
+            "by_status": self._statuses,
+            "duration": duration,
+        }
 
 
 class SQLiteStorageBackend:
@@ -371,6 +422,65 @@ class SQLiteStorageBackend:
             except (SQLAlchemyError, TypeError, ValueError) as exc:
                 raise _storage_error("failed to query runs", exc) from exc
         return RunPage(runs=runs, total=count, limit=query.limit, offset=query.offset)
+
+    def run_statistics(self, query: RunQuery) -> RunStatistics:
+        """Return figures of all matching runs, computed in the database."""
+        framework, day = framework_name(), literal_column(DAY)
+        duration: Any = literal_column(KNOWN_DURATION)
+        groups = (
+            select(
+                self._runs.c.status,
+                framework.label("framework"),
+                day.label("day"),
+                func.count().label("runs"),
+                func.count(duration).label("known"),
+                func.total(duration).label("total"),
+                func.min(duration).label("shortest"),
+                func.max(duration).label("longest"),
+            )
+            .where(*run_conditions(query, self._runs, self._events))
+            .group_by(self._runs.c.status, framework, day)
+        )
+        every = _GroupBuilder()
+        frameworks: dict[str | None, _GroupBuilder] = {}
+        days: dict[int | None, _GroupBuilder] = {}
+        with self._lock:
+            try:
+                with self._engine.connect() as connection:
+                    rows = connection.execute(groups).all()
+                for row in rows:
+                    every.add(row)
+                    frameworks.setdefault(row.framework, _GroupBuilder()).add(row)
+                    days.setdefault(row.day, _GroupBuilder()).add(row)
+            except (SQLAlchemyError, ValueError) as exc:
+                raise _storage_error("failed to count runs", exc) from exc
+        in_order = sorted(days, key=lambda day: (day is None, day or 0))
+        return RunStatistics(
+            **every.fields(),
+            by_framework={name: RunGroup(**item.fields()) for name, item in frameworks.items()},
+            by_day={
+                None if day is None else date(1970, 1, 1) + timedelta(days=day): RunGroup(
+                    **days[day].fields()
+                )
+                for day in in_order
+            },
+        )
+
+    def event_position(self, run_id: UUID) -> EventPosition:
+        """Return the number and the last sequence of the stored events of a run."""
+        events = select(func.count(), func.max(self._events.c.sequence)).where(
+            self._events.c.run_id == str(run_id)
+        )
+        with self._lock:
+            try:
+                with self._engine.connect() as connection:
+                    count, last = connection.execute(events).one()
+                    known = count or self._run_exists(connection, run_id)
+            except SQLAlchemyError as exc:
+                raise _storage_error(f"failed to count events of run {run_id}", exc) from exc
+        if not known:
+            raise StorageNotFoundError(f"run {run_id} is not stored")
+        return EventPosition(count=count, last_sequence=last)
 
     def iter_events(
         self, run_id: UUID, *, after_sequence: int = -1, batch_size: int = 500

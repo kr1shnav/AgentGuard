@@ -374,3 +374,43 @@ def test_configured_store_uses_the_database_of_the_traces(tmp_path, monkeypatch)
         save(store)
         with ThreadPoolExecutor(1) as pool:
             assert len(pool.submit(store.list).result()) == 1
+
+
+def test_pages_of_cases(store) -> None:
+    cases = [case(str(n), "failed" if n % 3 == 0 else "passed") for n in range(10)]
+    evaluation_id = save(store, *cases).info.id
+    save(store, case("other", "failed"))
+    page = store.page_cases(evaluation_id, limit=4, offset=8)
+    assert (page.cases, page.total) == (((8, cases[8]), (9, cases[9])), 10)
+    page = store.page_cases(evaluation_id, [CaseStatus.FAILED], limit=2, offset=1)
+    assert (page.cases, page.total) == (((3, cases[3]), (6, cases[6])), 4)
+    assert store.page_cases(evaluation_id, (), offset=99).total == 0
+    assert store.get_case(evaluation_id, 3) == cases[3]
+    for unknown in (lambda: store.get_case(evaluation_id, 10), lambda: store.page_cases(uuid4())):
+        with pytest.raises(StorageNotFoundError):
+            unknown()
+    with pytest.raises(ValueError):
+        store.page_cases(evaluation_id, limit=0)
+
+
+def test_find_the_evaluations_of_a_run(store) -> None:
+    first, other = case("a"), case("b")
+    # The ID in another field is not a result of the run.
+    mention = case("c", actual=str(first.result.run_id))
+    old = save(store, first, other, name="old")
+    latest = save(store, mention, first, name="new", started_at=NOW + timedelta(days=1))
+    found = store.find_run(first.result.run_id)
+    assert [(item.evaluation_id, item.evaluation_name, item.position) for item in found] == [
+        (latest.info.id, "new", 1),
+        (old.info.id, "old", 0),
+    ]
+    assert (found[0].case_id, found[0].status) == ("a", CaseStatus.PASSED)
+    assert len(store.find_run(first.result.run_id, limit=1)) == 1
+    assert store.find_run(uuid4()) == ()
+
+
+def test_count(store) -> None:
+    assert store.count() == 0
+    for name in "aab":
+        save(store, name=name)
+    assert (store.count(), store.count("a"), store.count("x")) == (3, 2, 0)

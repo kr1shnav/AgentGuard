@@ -67,6 +67,8 @@ from agentguard.evaluation.results import (
     SummaryBuilder,
 )
 from agentguard.evaluation.store import (
+    CasePage,
+    CaseReference,
     EvaluationStore,
     SQLiteEvaluationStore,
     create_evaluation_store,
@@ -77,6 +79,8 @@ __all__ = [
     "AsyncJudgeModel",
     "CaseComparison",
     "CaseDataset",
+    "CasePage",
+    "CaseReference",
     "Comparison",
     "ComparisonIssue",
     "ComparisonIssueCode",

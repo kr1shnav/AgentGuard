@@ -10,6 +10,7 @@ from sqlalchemy import (
     ColumnElement,
     Table,
     and_,
+    case,
     exists,
     func,
     literal,
@@ -67,6 +68,12 @@ _SORT_COLUMNS = {
     RunSort.AGENT_NAME: "agent_name",
     RunSort.STATUS: "status",
 }
+
+_US_PER_DAY = 86_400_000_000
+# Integer division rounds towards zero, so the remainder is made positive first.
+_TIME_OF_DAY = f"(({STARTED} % {_US_PER_DAY} + {_US_PER_DAY}) % {_US_PER_DAY})"
+DAY = f"(({STARTED} - {_TIME_OF_DAY}) / {_US_PER_DAY})"
+KNOWN_DURATION = f"CASE WHEN {DURATION} >= 0 THEN {DURATION} END"
 
 
 def _event_types(*names: str) -> str:
@@ -139,6 +146,12 @@ def run_conditions(query: RunQuery, runs: Table, events: Table) -> list[ColumnEl
 
     conditions.extend(_metadata_condition(key, value) for key, value in query.metadata.items())
     return conditions
+
+
+def framework_name() -> ColumnElement[Any]:
+    """Return the framework of a run, or NULL if the metadata has no such text."""
+    is_text = _json("json_type", "metadata", "$.framework") == "text"
+    return case((is_text, _json("json_extract", "metadata", "$.framework")))
 
 
 def run_order(query: RunQuery) -> list[ColumnElement[Any]]:

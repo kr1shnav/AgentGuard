@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Annotated, TypeAlias
 
@@ -116,6 +116,50 @@ def _require_order(
 ) -> None:
     if low is not None and high is not None and low > high:  # type: ignore[operator]
         raise ValueError(f"{low_name} cannot exceed {high_name}")
+
+
+class DurationSummary(BaseModel):
+    """Time between the stored start and end of the ``known`` runs, ``None`` without any."""
+
+    model_config = ConfigDict(frozen=True)
+
+    known: int = 0
+    mean_seconds: float | None = None
+    min_seconds: float | None = None
+    max_seconds: float | None = None
+
+
+class RunGroup(BaseModel):
+    """Numbers of runs by status, and their durations. Statuses without runs are absent."""
+
+    model_config = ConfigDict(frozen=True)
+
+    total: int = 0
+    by_status: dict[RunStatus, int] = Field(default_factory=dict)
+    duration: DurationSummary = Field(default_factory=DurationSummary)
+
+
+class RunStatistics(RunGroup):
+    """Figures of all matching runs.
+
+    ``by_framework`` has the key ``None`` for runs without a recorded framework,
+    and ``by_day`` for runs without a start. Days are in UTC and in order.
+    """
+
+    by_framework: dict[str | None, RunGroup] = Field(default_factory=dict)
+    by_day: dict[date | None, RunGroup] = Field(default_factory=dict)
+
+
+class EventPosition(BaseModel):
+    """How many events of a run are stored, and the highest sequence among them.
+
+    Events can be stored out of order, so either can change without the other.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    count: int
+    last_sequence: int | None
 
 
 class RunPage(BaseModel):
