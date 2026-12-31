@@ -1,5 +1,12 @@
 """Spans, metrics, and diagnostics derived from recorded runs."""
 
+from agentguard.observability.content import (
+    Recorded,
+    RunContent,
+    ToolCallRecord,
+    ToolCallSource,
+    read_run,
+)
 from agentguard.observability.export import (
     ExportedTrace,
     ExportError,
@@ -66,7 +73,9 @@ __all__ = [
     "OperationMetrics",
     "PricingInfo",
     "PricingTable",
+    "Recorded",
     "ReportedCost",
+    "RunContent",
     "RunCost",
     "RunMetrics",
     "RunTrace",
@@ -76,6 +85,8 @@ __all__ = [
     "TimeStats",
     "TokenTotals",
     "TokenUsage",
+    "ToolCallRecord",
+    "ToolCallSource",
     "ToolMetrics",
     "TraceBuilder",
     "TraceIssue",
@@ -85,6 +96,7 @@ __all__ = [
     "estimate_cost",
     "iter_run_events",
     "load_trace",
+    "read_run",
     "read_trace",
     "write_trace",
 ]

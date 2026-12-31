@@ -35,7 +35,7 @@ flowchart LR
 
 An `Execution` is what checks and evaluators look at: a `RunTrace`, its `RunMetrics`, and its `RunContent`. It is read from storage after the run and is immutable.
 
-`RunContent` is new in `agentguard.observability`. Spans deliberately contain no inputs and outputs, but expectations concern exactly these. It has the input and output of the run and its tool calls, derived from the events by structure:
+`RunContent` is new in `agentguard.observability`. Spans deliberately contain no inputs and outputs, but expectations concern exactly these. It has the output of the run and its tool calls with arguments and results, derived from the events by structure:
 
 - **Output**: the `output` of `run_completed` if an adapter records one; otherwise the output of the last root step that ended, preferring agents. A LangGraph update counts as the output of its node.
 - **Output text**: a text, the last message of a conversation, or the text parts of a message. Any other output has no text.
