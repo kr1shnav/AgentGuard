@@ -13,11 +13,13 @@ from agentguard.storage.protocol import QueryableStorage, StorageBackend
 _BATCH_SIZE = 100
 
 
-def iter_run_events(storage: StorageBackend, run_id: UUID) -> Iterator[TraceEvent]:
+def iter_run_events(
+    storage: StorageBackend, run_id: UUID, *, after_sequence: int = -1
+) -> Iterator[TraceEvent]:
     """Iterate over the events of a run, in batches if the storage supports it."""
     if isinstance(storage, QueryableStorage):
-        return storage.iter_events(run_id, batch_size=_BATCH_SIZE)
-    return iter(storage.get_events(run_id))
+        return storage.iter_events(run_id, after_sequence=after_sequence, batch_size=_BATCH_SIZE)
+    return (event for event in storage.get_events(run_id) if event.sequence > after_sequence)
 
 
 def load_trace(storage: StorageBackend, run_id: UUID) -> RunTrace:

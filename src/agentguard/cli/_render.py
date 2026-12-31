@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from uuid import UUID
 
 from agentguard.observability import (
     Duration,
@@ -22,8 +23,20 @@ from agentguard.observability.pricing import format_amount
 _MAX_INDENT = 20
 
 
-def render_trace(trace: RunTrace, metrics: RunMetrics, report: FailureReport) -> Iterator[str]:
-    """Describe a run: its spans as a tree, figures, failures, and issues."""
+def render_trace(
+    trace: RunTrace,
+    metrics: RunMetrics,
+    report: FailureReport,
+    *,
+    limit: int | None = None,
+    max_depth: int | None = None,
+    failures_only: bool = False,
+) -> Iterator[str]:
+    """Describe a run: its spans as a tree, figures, failures, and issues.
+
+    ``limit`` applies to each of the three lists. ``max_depth`` 1 shows the roots
+    only. ``failures_only`` shows failed and unfinished spans and those around them.
+    """
     run = trace.run
     yield f"Run {run.id}"
     yield f"Agent: {run.agent_name}"
@@ -34,24 +47,53 @@ def render_trace(trace: RunTrace, metrics: RunMetrics, report: FailureReport) ->
     yield f"Model tokens: {_tokens(metrics.tokens)}"
     yield ""
     yield f"Spans ({len(trace.spans)}), events ({trace.event_count}):"
-    for depth, span in trace.walk():
+    wanted = _around_failures(trace, report) if failures_only else None
+    rows = [
+        (depth, span)
+        for depth, span in trace.walk()
+        if (max_depth is None or depth < max_depth) and (wanted is None or span.id in wanted)
+    ]
+    for depth, span in rows[:limit]:
         yield "  " * (min(depth, _MAX_INDENT) + 1) + _span(span)
+    if hidden := len(trace.spans) - len(rows[:limit]):
+        yield f"  ({hidden} of {len(trace.spans)} spans not shown)"
     if report.error or report.failures or report.incomplete:
         yield ""
         yield "Failures:"
         if report.error:
             yield f"  Run: {_error(report.error)}"
-        for failure in report.failures:
+        failures = report.failures
+        if limit is not None and len(failures) > limit:
+            failures = tuple(sorted(failures, key=lambda failure: failure.recovered))
+        for failure in failures[:limit]:
             yield f"  {' > '.join(failure.path)}: {_error(failure.error)}{_notes(failure)}"
-        for span_id in report.incomplete:
+        yield from _hidden(len(failures), limit, "failures")
+        for span_id in report.incomplete[:limit]:
             span = trace.get(span_id)
             yield f"  {_label(span) if span else span_id}: no end was recorded"
+        yield from _hidden(len(report.incomplete), limit, "spans without an end")
     if trace.issues:
         yield ""
         yield "Inconsistencies in the recorded events:"
-        for issue in trace.issues:
+        for issue in trace.issues[:limit]:
             where = f" at sequence {issue.sequence}" if issue.sequence is not None else ""
             yield f"  {issue.code}{where}{f' ({issue.detail})' if issue.detail else ''}"
+        yield from _hidden(len(trace.issues), limit, "inconsistencies")
+
+
+def _around_failures(trace: RunTrace, report: FailureReport) -> set[UUID]:
+    wanted: set[UUID] = set()
+    for span_id in (*(failure.span_id for failure in report.failures), *report.incomplete):
+        span = trace.get(span_id)
+        while span is not None and span.id not in wanted:
+            wanted.add(span.id)
+            span = trace.parent(span)
+    return wanted
+
+
+def _hidden(count: int, limit: int | None, what: str) -> Iterator[str]:
+    if limit is not None and count > limit:
+        yield f"  ({count - limit} of {count} {what} not shown)"
 
 
 def render_metrics(metrics: RunMetrics) -> Iterator[str]:

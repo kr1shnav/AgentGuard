@@ -30,6 +30,7 @@ error_console = Console(stderr=True)
 PricingOption = Annotated[
     Path | None, typer.Option(help="JSON file with your model prices, for cost estimates.")
 ]
+AllOption = Annotated[bool, typer.Option("--all", help="Print everything, also in a terminal.")]
 JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON document.")]
 
 
@@ -74,6 +75,23 @@ def open_storage(
         yield backend
     finally:
         backend.close()
+
+
+def shown_items(limit: int | None, everything: bool, default: int) -> int | None:
+    """Return how many items to print; ``None`` is all of them.
+
+    Only a person at a terminal gets the default. A file or a program gets
+    everything, unless it asks for less.
+    """
+    if limit is not None and everything:
+        fail("--all cannot be combined with a limit", code=2)
+    if limit is not None or everything:
+        return limit
+    return default if is_terminal() else None
+
+
+def is_terminal() -> bool:
+    return sys.stdout.isatty()
 
 
 def _missing_file(config: StorageConfig) -> Path | None:

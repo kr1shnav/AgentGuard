@@ -6,6 +6,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -16,6 +17,7 @@ from rich.table import Table
 from rich.text import Text
 
 from agentguard.cli._common import (
+    AllOption,
     JsonOption,
     PricingOption,
     closed_output,
@@ -27,6 +29,7 @@ from agentguard.cli._common import (
     open_storage,
     parse_metadata,
     printable,
+    shown_items,
 )
 from agentguard.cli._evaluation import COMMANDS
 from agentguard.cli._find import RUN_HELP, find_evaluations_of_run, find_run_id
@@ -38,6 +41,7 @@ from agentguard.observability import (
     RunTrace,
     compute_metrics,
     diagnose,
+    iter_run_events,
     load_trace,
     write_trace,
 )
@@ -234,21 +238,57 @@ def show_run(ctx: typer.Context, run_id: _RunId, as_json: JsonOption = False) ->
 
 
 @app.command("show-trace")
-def show_trace(ctx: typer.Context, run_id: _RunId) -> None:
-    """Show persisted trace events for one agent run."""
+def show_trace(
+    ctx: typer.Context,
+    run_id: _RunId,
+    after: Annotated[
+        int, typer.Option(metavar="SEQUENCE", help="Continue after this sequence number.")
+    ] = -1,
+    limit: Annotated[
+        int | None, typer.Option(min=1, help="Number of events; default in a terminal: 100.")
+    ] = None,
+    event_type: Annotated[
+        list[str] | None,
+        typer.Option("--type", help="Type, such as tool_failed; repeatable."),
+    ] = None,
+    everything: AllOption = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Show persisted trace events for one agent run.
+
+    With --json, the events have their payloads: prompts, answers, and tool data.
+    """
+    size = shown_items(limit, everything, 100)
+    if as_json and limit is None:
+        size = None
     with _storage(database_url(ctx)) as storage, _run_errors():
         parsed_id = find_run_id(storage, run_id)
-        trace = storage.get_trace(parsed_id)
-        if not trace.events:
-            echo(f"No events recorded for run {parsed_id}.")
+        events = (
+            event
+            for event in iter_run_events(storage, parsed_id, after_sequence=after)
+            if not event_type or event.event_type in event_type
+        )
+        page = tuple(islice(events, size))
+        has_more = next(events, None) is not None
+        if as_json:
+            found = [event.model_dump(mode="json") for event in page]
+            echo_json({"run_id": str(parsed_id), "events": found, "has_more": has_more})
+            return
+        if not page:
+            if event_type or after >= 0:
+                echo("No matching events.")
+            else:
+                echo(f"No events recorded for run {parsed_id}.")
             return
         echo("Trace events:")
-        for event in trace.events:
+        for event in page:
             echo(
                 f"Sequence {event.sequence} | Type {printable(event.event_type)} | "
                 f"Timestamp {event.timestamp.isoformat()} | Event ID {event.id} | "
                 f"Step ID {event.step_id or '-'}"
             )
+        if has_more:
+            echo(f"More events follow; continue with --after {page[-1].sequence}, or use --all.")
 
 
 def _load(ctx: typer.Context, run_id: str) -> RunTrace:
@@ -257,13 +297,42 @@ def _load(ctx: typer.Context, run_id: str) -> RunTrace:
 
 
 @app.command("inspect-run")
-def inspect_run(ctx: typer.Context, run_id: _RunId) -> None:
+def inspect_run(
+    ctx: typer.Context,
+    run_id: _RunId,
+    max_spans: Annotated[
+        int | None, typer.Option(min=1, help="Number of spans; default in a terminal: 200.")
+    ] = None,
+    depth: Annotated[
+        int | None, typer.Option(min=1, help="Levels of the tree; 1 shows only the outermost.")
+    ] = None,
+    failures: Annotated[
+        bool, typer.Option("--failures", help="Only failed spans and those around them.")
+    ] = False,
+    everything: AllOption = False,
+    as_json: JsonOption = False,
+) -> None:
     """Show the spans of a run as a tree, with its failures.
 
-    Use the export command for the same information as JSON.
+    With --json, it prints the same document as export --no-events.
     """
+    if as_json:
+        if max_spans is not None or depth is not None or failures:
+            fail("--json always has all spans; it cannot be combined with a selection", code=2)
+        with _storage(database_url(ctx)) as storage, _run_errors(), closed_output():
+            write_trace(storage, find_run_id(storage, run_id), sys.stdout, include_events=False)
+        return
+    limit = shown_items(max_spans, everything, 200)
     trace = _load(ctx, run_id)
-    echo("\n".join(render_trace(trace, compute_metrics(trace), diagnose(trace))))
+    lines = render_trace(
+        trace,
+        compute_metrics(trace),
+        diagnose(trace),
+        limit=limit,
+        max_depth=depth,
+        failures_only=failures,
+    )
+    echo("\n".join(lines))
 
 
 @app.command("metrics")
