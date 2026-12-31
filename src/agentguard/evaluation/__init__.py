@@ -47,6 +47,11 @@ from agentguard.evaluation.results import (
     ScoreStatus,
     SummaryBuilder,
 )
+from agentguard.evaluation.store import (
+    EvaluationStore,
+    SQLiteEvaluationStore,
+    create_evaluation_store,
+)
 
 __all__ = [
     "AsyncJudgeModel",
@@ -59,6 +64,7 @@ __all__ = [
     "EvaluatedCase",
     "Evaluation",
     "EvaluationInfo",
+    "EvaluationStore",
     "EvaluationSummary",
     "Evaluator",
     "EvaluatorInfo",
@@ -75,6 +81,7 @@ __all__ = [
     "ModelJudge",
     "PhraseCoverage",
     "Reliability",
+    "SQLiteEvaluationStore",
     "Score",
     "ScoreAggregate",
     "ScoreOrigin",
@@ -83,6 +90,7 @@ __all__ = [
     "SummaryBuilder",
     "TokenOverlap",
     "ToolSelection",
+    "create_evaluation_store",
     "load_dataset",
     "load_evaluators",
     "load_evaluators_file",
