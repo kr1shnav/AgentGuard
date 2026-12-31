@@ -305,7 +305,8 @@ def test_busy_timeout_of_a_url_can_be_kept(path) -> None:
     assert asyncio.run(timeout(busy_timeout=None)) == 7000
 
 
-def test_synchronous_interface_is_unchanged() -> None:
+def test_synchronous_interface_is_stable() -> None:
+    """A change here can break other code, so it must be made on purpose."""
     public = {
         name: list(inspect.signature(member).parameters)
         for name, member in vars(SQLiteStorageBackend).items()
@@ -320,6 +321,8 @@ def test_synchronous_interface_is_unchanged() -> None:
         "get_trace": ["self", "run_id"],
         "list_run_ids": ["self"],
         "query_runs": ["self", "query"],
+        "run_statistics": ["self", "query"],
+        "event_position": ["self", "run_id"],
         "iter_events": ["self", "run_id", "after_sequence", "batch_size"],
         "delete_run": ["self", "run_id"],
         "clear": ["self"],
