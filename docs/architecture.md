@@ -78,9 +78,13 @@ Storage persists normalized runs and traces independently of the framework integ
 
 `agentguard.observability` derives spans, durations, token and cost figures, and failures from stored events, and exports them. It reads through the storage boundary, stores nothing, and knows no framework. See the [design](observability-architecture.md).
 
+### Testing and evaluation
+
+`agentguard.testing` checks a recorded execution against a test case, and `agentguard.evaluation` scores it, stores the results next to the traces, and compares them. Both read traces through the storage boundary, never change them, and know no framework. See the [design](evaluation-architecture.md).
+
 ### CLI and dashboard
 
-The CLI lists, inspects, measures, and exports stored runs. Test execution, regression comparison, and the dashboard are planned. The CLI and the dashboard are downstream consumers and must not reach into framework adapters to reconstruct execution state.
+The CLI lists, inspects, measures, and exports stored runs, tests and evaluates agents, and compares evaluations. The dashboard is planned. The CLI and the dashboard are downstream consumers and must not reach into framework adapters to reconstruct execution state.
 
 ## Execution capture flow
 

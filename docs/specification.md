@@ -2,7 +2,7 @@
 
 ## Product
 
-AgentGuard is a Python-based testing and reliability framework for AI agents. It provides an SDK and CLI for observing agent executions. Defining behavioural tests, enforcing safety limits, and comparing results over time are planned.
+AgentGuard is a Python-based testing and reliability framework for AI agents. It provides an SDK and CLI for observing agent executions, defining behavioural tests, scoring results, and comparing them over time. Enforcing safety limits during an execution is planned.
 
 ## Goals
 
@@ -14,7 +14,7 @@ AgentGuard is a Python-based testing and reliability framework for AI agents. It
 
 ## MVP scope and status
 
-AgentGuard is in early development. Observing and inspecting agent executions is implemented; testing and evaluating them is not.
+AgentGuard is in early development. Observing, inspecting, testing, and evaluating agent executions is implemented; limits during an execution and the dashboard are not.
 
 | Capability | Status |
 | --- | --- |
@@ -27,15 +27,16 @@ AgentGuard is in early development. Observing and inspecting agent executions is
 | Metrics and cost estimation | Implemented: [timing, tokens, and cost](metrics.md), the last from prices that the user supplies |
 | Querying and export | Implemented: [filters, sorting, and pages](querying.md), and [JSON and JSON Lines](export.md) |
 | CLI for stored runs | Implemented: `list-runs`, `show-run`, `show-trace`, `inspect-run`, `metrics`, and `export` |
-| Test case definitions | Planned |
-| Behaviour assertions and evaluation | Planned |
-| Execution limits | Planned |
-| Repeated tool-call detection | Planned |
-| CLI test execution | Planned |
-| Regression comparisons | Planned |
+| Test case definitions | Implemented: [cases and suites](testing.md) in Python and JSON, and [datasets](datasets.md) in JSONL |
+| Behaviour assertions | Implemented: [output, tools, order, status, duration, tokens, cost, and custom functions](testing.md#assertions), checked after the execution |
+| Evaluation | Implemented: [deterministic evaluators, and optional model judges](evaluators.md) with a model that the user supplies |
+| Execution limits | Partly: limits are checked after the execution. Stopping a running agent is planned |
+| Repeated tool-call detection | Partly: `tool_called` limits the calls of a tool that is named. General loop detection is planned |
+| CLI test execution | Implemented: `test` and `evaluate` |
+| Regression comparisons | Implemented: [stored baselines and tolerances](regression-testing.md) with `compare`, `show-evaluation`, `list-evaluations`, and `set-baseline` |
 | Minimal dashboard for inspecting test runs | Planned |
 
-The package `agentguard.testing` and the directory `dashboard` are placeholders for planned work.
+The directory `dashboard` is a placeholder for planned work.
 
 ## Architecture
 

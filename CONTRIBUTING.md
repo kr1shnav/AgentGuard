@@ -1,6 +1,6 @@
 # Contributing to AgentGuard
 
-Thanks for contributing. AgentGuard is in early development: tracing, storage, framework integrations, and observability are implemented, while the testing and evaluation engine and the dashboard are planned. Keep changes small, focused, and aligned with the [specification](docs/specification.md), which lists the status of each capability.
+Thanks for contributing. AgentGuard is in early development: tracing, storage, framework integrations, observability, testing, and evaluation are implemented, while the dashboard is planned. Keep changes small, focused, and aligned with the [specification](docs/specification.md), which lists the status of each capability.
 
 ## Development setup
 
@@ -33,7 +33,7 @@ git diff --check
 
 - Add or update tests for implemented behaviour, and a regression test for a fixed defect.
 - Tests must not need API keys or call paid services. Use fake or scripted models.
-- Examples in the integration, observability, asynchronous persistence, and reliability guides are executed by tests. The tables of options are compared with the code. Update both together.
+- Examples in the integration, observability, testing, evaluation, asynchronous persistence, and reliability guides are executed by tests. The tables of options are compared with the code. Update both together.
 - If you change run queries or indexes, compare the results of `uv run python scripts/benchmark_observability.py`.
 
 ## Architecture boundaries
@@ -42,8 +42,10 @@ git diff --check
 - Adapters use public framework interfaces and must not change the results of an agent. New ones follow the [adapter architecture](docs/integrations/adapter-architecture.md).
 - Events are the stored record. Derive spans, metrics, and failures from them in `agentguard.observability` instead of storing them; see the [observability architecture](docs/observability-architecture.md).
 - Keep `StorageBackend` and `AsyncStorageBackend` stable, because other backends may implement them. Optional capabilities have their own protocol, such as `QueryableStorage` and `WriteBehindStorage`.
+- Keep tracing, testing, and evaluation separate: tracing does not know tests, tests do not import evaluation, and neither writes to runs or events. See the [evaluation architecture](docs/evaluation-architecture.md).
+- Change the `version` of an evaluator if the same execution would get another score.
 - Do not block the event loop in asynchronous methods. Adapters wait for the storage through `agentguard.integrations.persistence` only; see the [adapter architecture](docs/integrations/adapter-architecture.md#synchronous-and-asynchronous-services).
-- Report unknown values as unknown, not as zero, and do not add model prices to the code.
+- Report unknown values as unknown, not as zero, and do not add model prices to the code. A check without the needed facts is `unavailable`, not passed.
 - With content capture disabled, inputs, outputs, and error messages must not reach the database.
 - Do not add infrastructure dependencies outside the documented scope.
 

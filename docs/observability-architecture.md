@@ -102,12 +102,22 @@ These keys have a common meaning for every adapter. All are optional.
 | `handled` | The error did not end the execution |
 | `error.category` | Category determined by the adapter |
 | `control_flow` | The exception was not a failure |
+| `input`, `output` | Content, if the adapter captures it |
+| `update` | A LangGraph update, which is the output of its node |
+| `interrupted` | A completed run that waits for a person, so it has no final output |
+| `source.mechanism` | `hook` for steps reported without their contents |
 | `cached` | The result came from a cache; nothing was executed |
 | `guardrail.triggered` | The guardrail tripped |
 | `timing.duration_seconds`, `timing.time_to_first_token_seconds` | Measured by the adapter with a monotonic clock |
 | `cost.amount`, `cost.currency` | Cost reported by the provider. No bundled adapter supplies it; it is available to custom integrations |
 
 LangGraph `updates` events have `name` and `step_kind: "node"` if one node produced the update, `source.framework`, and `cached`. Its `run_failed` has `error` with the type and category only, since this adapter has no option to exclude content.
+
+## Content
+
+`read_run(run, events)` returns the trace together with a `RunContent`: the output of the run and its tool calls with arguments and results. It is for consumers that need the content, such as [tests](evaluation-architecture.md); spans still have none. It is derived by structure, like everything else.
+
+`RunContent` also tells what the absence of a record means: `is_whole` if nothing indicates that an event is missing, `steps_complete` if every step was observed from its start, and `tool_calls_complete` if there were no other tool calls. The last is false for LangGraph `updates`, which report a node only when it has finished, and for tools that the provider hosts.
 
 ## Timing
 

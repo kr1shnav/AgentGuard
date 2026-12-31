@@ -46,6 +46,7 @@ An `Execution` is what checks and evaluators look at: a `RunTrace`, its `RunMetr
 A value that was not recorded is absent, never empty or zero. This decides several results:
 
 - Output is absent with `capture_io=False`, and for a run which did not complete.
+- `is_whole` is false if the run did not end, or the trace or the adapter indicates a missing event. Limits on tokens and cost then cannot pass.
 - `tool_calls_complete` is false if tool calls could have happened without being recorded: the run did not finish, events are missing, or a step was observed only when it finished. A recorded call then still proves that a tool was called, but a missing one does not prove that it was not.
 - Token, cost, and duration figures are used only if they cover the whole run.
 
