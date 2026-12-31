@@ -1,6 +1,7 @@
 """Test definitions and checks for recorded agent executions."""
 
 from agentguard.testing.assertion import Assertion, CustomAssertion, custom, run_check
+from agentguard.testing.cases import AgentTestCase, AgentTestSuite, DefinitionError
 from agentguard.testing.execution import (
     Execution,
     Figures,
@@ -18,12 +19,15 @@ from agentguard.testing.results import (
 )
 
 __all__ = [
+    "AgentTestCase",
+    "AgentTestSuite",
     "Assertion",
     "CaseResult",
     "CaseStatus",
     "CheckResult",
     "CheckStatus",
     "CustomAssertion",
+    "DefinitionError",
     "Execution",
     "Figures",
     "SuiteResult",
