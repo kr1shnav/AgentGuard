@@ -40,7 +40,7 @@ The directory `dashboard` is a placeholder for planned work.
 
 ## Architecture
 
-The project is a Python SDK with a Typer/Rich CLI. Pydantic defines the validated domain models and results. SQLite, accessed through SQLAlchemy, provides local persistence. FastAPI is a declared dependency for a local API that the dashboard may use; there is no API yet.
+The project is a Python SDK with a Typer/Rich CLI. Pydantic defines the validated domain models and results. SQLite, accessed through SQLAlchemy, provides local persistence. The optional extra `dashboard` only reserves the packages for a local API; there is no API yet.
 
 An adapter observes a framework and normalizes what it reports into events. The tracing service orders and stores them. Everything else is derived from the stored events when a run is read.
 
