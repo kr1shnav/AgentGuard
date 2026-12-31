@@ -57,6 +57,8 @@ def test_unusable_databases(tmp_path) -> None:
         found = checks(path, code=1)["database"]
         assert found["status"] == "error" and found["fix"]
         assert str(path) in found["message"]
+    SQLiteEvaluationStore(tmp_path / "evaluations.sqlite").close()
+    assert checks(tmp_path / "evaluations.sqlite")["database"]["status"] == "ok"
     connection = sqlite3.connect(tmp_path / "other.sqlite")
     connection.execute("CREATE TABLE notes (id)")
     connection.close()

@@ -23,8 +23,7 @@ from agentguard.storage import database_file
 
 MINIMUM_PYTHON = (3, 11)
 CORE_PACKAGES = ("pydantic", "rich", "sqlalchemy", "typer")
-_RUN_TABLES = {"runs", "events"}
-_EVALUATION_TABLES = {"evaluations", "evaluation_cases", "evaluation_baselines"}
+_TABLES = {"runs", "events", "evaluations", "evaluation_cases", "evaluation_baselines"}
 
 
 class CheckStatus(StrEnum):
@@ -197,7 +196,7 @@ def _check_file(path: Path, where: str) -> Iterator[Check]:
         fix = "choose another file, or check its permissions"
         yield Check("database", CheckStatus.ERROR, f"{where} cannot be read: {exc}", fix)
         return
-    if tables and not _RUN_TABLES <= tables:
+    if tables and not tables & _TABLES:
         fix = "choose another file; AgentGuard would add its tables to this one"
         message = f"{where} belongs to another program"
         yield Check("database", CheckStatus.WARNING, message, fix)
