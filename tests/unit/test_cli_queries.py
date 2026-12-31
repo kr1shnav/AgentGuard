@@ -113,3 +113,49 @@ def test_invalid_filters_are_explained(database, arguments, message) -> None:
 def test_errors_do_not_interpret_markup(database) -> None:
     result = invoke(database, "--since", "[/red]")
     assert result.exit_code == 2 and "[/red]" in result.stderr
+
+
+def test_table(database) -> None:
+    result = invoke(database, "--table", "--limit", "2")
+    assert result.exit_code == 0
+    assert "\x1b" not in result.stdout
+    run_id = json.loads(invoke(database, "--json", "--agent", "beta").stdout)["runs"][0]["id"]
+    row = next(line for line in result.stdout.splitlines() if "beta" in line)
+    assert run_id[:8] in row and run_id not in row
+    assert "2026-01-02" in row and "10.000 s" in row
+    assert result.stdout.splitlines()[-1] == "Runs 1-2 of 3"
+    assert invoke(database, "--table", "--json").exit_code == 2
+
+
+def stats(database, *arguments):
+    result = runner.invoke(app, ["--database-url", str(database), "run-stats", *arguments])
+    assert result.exit_code == 0, result.output
+    return result.stdout
+
+
+def test_run_stats(database, tmp_path) -> None:
+    lines = stats(database, "--by", "framework").splitlines()
+    assert lines[:4] == [
+        "Runs: 3",
+        "Status: 2 completed, 1 failed",
+        "Success rate: 66.7%",
+        "Duration: mean 37.000 s, shortest 1.000 s, longest 100.000 s",
+    ]
+    assert lines[6:] == [
+        "  f: 2 runs, success rate 50.0%, mean duration 55.000 s",
+        "  g: 1 run, success rate 100.0%, mean duration 1.000 s",
+    ]
+    assert "  2026-01-02: 1 run, success rate 0.0%" in stats(database, "--by", "day")
+    assert stats(database, "--tool", "tool-1").startswith("Runs: 1\n")
+    assert stats(tmp_path / "missing.sqlite") == "Runs: 0\n"
+
+
+def test_run_stats_as_json(database) -> None:
+    with SQLiteStorageBackend(database) as storage:
+        storage.save_run(AgentRun(agent_name="new"))
+    document = json.loads(stats(database, "--json"))
+    assert document["total"] == 4
+    assert document["duration"]["known"] == 3
+    assert document["days"][-1]["day"] is None
+    unknown = next(item for item in document["frameworks"] if item["framework"] is None)
+    assert (unknown["success_rate"], unknown["duration"]["mean_seconds"]) == (None, None)

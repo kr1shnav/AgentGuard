@@ -138,6 +138,18 @@ class RunGroup(BaseModel):
     by_status: dict[RunStatus, int] = Field(default_factory=dict)
     duration: DurationSummary = Field(default_factory=DurationSummary)
 
+    @property
+    def success_rate(self) -> float | None:
+        """Return the completed share of the runs that completed, failed, or timed out.
+
+        Cancelled and unfinished runs tell nothing about success.
+        """
+        completed = self.by_status.get(RunStatus.COMPLETED, 0)
+        failed = self.by_status.get(RunStatus.FAILED, 0) + self.by_status.get(
+            RunStatus.TIMED_OUT, 0
+        )
+        return completed / (completed + failed) if completed + failed else None
+
 
 class RunStatistics(RunGroup):
     """Figures of all matching runs.

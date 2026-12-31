@@ -3,19 +3,18 @@
 import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from datetime import datetime, timezone
 from itertools import islice
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from agentguard.cli import _filters
 from agentguard.cli._common import (
     AllOption,
     JsonOption,
@@ -25,16 +24,16 @@ from agentguard.cli._common import (
     echo,
     echo_json,
     fail,
+    is_terminal,
     load_pricing,
     open_storage,
-    parse_metadata,
     printable,
     shown_items,
 )
 from agentguard.cli._evaluation import COMMANDS
-from agentguard.cli._find import RUN_HELP, find_evaluations_of_run, find_run_id
-from agentguard.cli._render import render_metrics, render_trace
-from agentguard.core.enums import RunStatus
+from agentguard.cli._find import RUN_HELP, SHORT_ID, find_evaluations_of_run, find_run_id
+from agentguard.cli._render import format_seconds, render_metrics, render_trace
+from agentguard.cli._stats import run_stats
 from agentguard.core.models import AgentRun
 from agentguard.observability import (
     ExportFormat,
@@ -90,52 +89,30 @@ def _run_errors() -> Iterator[None]:
         fail(str(exc))
 
 
-def _timestamp(value: str | None) -> datetime | None:
-    if value is None:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        fail(f"invalid date: {value}", code=2)
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-
 @app.command("list-runs")
 def list_runs(
     ctx: typer.Context,
-    status: Annotated[list[RunStatus] | None, typer.Option(help="Status; repeatable.")] = None,
-    framework: Annotated[
-        list[str] | None, typer.Option(help="Framework, such as langgraph; repeatable.")
-    ] = None,
-    agent: Annotated[str | None, typer.Option(help="Exact agent name.")] = None,
-    agent_contains: Annotated[str | None, typer.Option(help="Part of the agent name.")] = None,
-    since: Annotated[
-        str | None, typer.Option(help="Earliest start in ISO 8601; UTC without an offset.")
-    ] = None,
-    until: Annotated[
-        str | None, typer.Option(help="Start before this time, in the same format.")
-    ] = None,
-    min_duration: Annotated[float | None, typer.Option(help="Seconds.")] = None,
-    max_duration: Annotated[float | None, typer.Option(help="Seconds.")] = None,
-    failures: Annotated[
-        bool | None,
-        typer.Option("--failures/--no-failures", help="Whether the run or a step in it failed."),
-    ] = None,
-    tool: Annotated[str | None, typer.Option(help="Name of a tool which was called.")] = None,
-    model: Annotated[str | None, typer.Option(help="Name of a model which was called.")] = None,
-    metadata: Annotated[
-        list[str] | None,
-        typer.Option(
-            help="KEY=VALUE of run metadata; repeatable. "
-            "true, null, and numbers are JSON values; quote them to match text."
-        ),
-    ] = None,
+    status: _filters.Status = None,
+    framework: _filters.Framework = None,
+    agent: _filters.Agent = None,
+    agent_contains: _filters.AgentContains = None,
+    since: _filters.Since = None,
+    until: _filters.Until = None,
+    min_duration: _filters.MinDuration = None,
+    max_duration: _filters.MaxDuration = None,
+    failures: _filters.Failures = None,
+    tool: _filters.Tool = None,
+    model: _filters.Model = None,
+    metadata: _filters.Metadata = None,
     sort: Annotated[RunSort | None, typer.Option(help="Default: started_at.")] = None,
     ascending: Annotated[bool, typer.Option("--ascending", help="Lowest first.")] = False,
     limit: Annotated[
         int | None, typer.Option(help="Runs per page, at most 1000; default: 50.")
     ] = None,
     offset: Annotated[int | None, typer.Option(help="Runs to skip.")] = None,
+    as_table: Annotated[
+        bool, typer.Option("--table", help="Print a table with short IDs and durations.")
+    ] = False,
     as_json: JsonOption = False,
 ) -> None:
     """List persisted agent runs.
@@ -144,64 +121,78 @@ def list_runs(
 
     With any option, one page of matching runs is listed, newest first.
     """
-    given = {
-        "statuses": status,
-        "frameworks": framework,
-        "agent_name": agent,
-        "agent_name_contains": agent_contains,
-        "started_from": _timestamp(since),
-        "started_before": _timestamp(until),
-        "min_duration": min_duration,
-        "max_duration": max_duration,
-        "has_failures": failures,
-        "tool_name": tool,
-        "model_name": model,
-        "metadata": parse_metadata(metadata or [], "metadata filter") or None,
+    if as_table and as_json:
+        fail("--table cannot be combined with --json", code=2)
+    given = _filters.given_filters(
+        status,
+        framework,
+        agent,
+        agent_contains,
+        since,
+        until,
+        min_duration,
+        max_duration,
+        failures,
+        tool,
+        model,
+        metadata,
+    )
+    page = {
         "sort_by": sort,
         "descending": False if ascending else None,
         "limit": limit,
         "offset": offset,
     }
-    given = {name: value for name, value in given.items() if value is not None}
-    if given or as_json:
-        _list_matching_runs(ctx, given, as_json)
+    given |= {name: value for name, value in page.items() if value is not None}
+    if given or as_json or as_table:
+        _list_matching_runs(ctx, _filters.build_query(given), as_json, as_table)
         return
-    with _storage(database_url(ctx)) as storage:
-        try:
-            run_ids = storage.list_run_ids()
-            if not run_ids:
-                echo("No persisted runs found.")
-                return
-            echo("Persisted runs:")
-            for run_id in run_ids:
-                echo(_run_line(storage.get_run(run_id)))
-        except StorageError as exc:
-            fail(str(exc))
+    with _storage(database_url(ctx)) as storage, _run_errors():
+        run_ids = storage.list_run_ids()
+        if not run_ids:
+            echo("No persisted runs found.")
+            return
+        echo("Persisted runs:")
+        for run_id in run_ids:
+            echo(_run_line(storage.get_run(run_id)))
 
 
-def _list_matching_runs(ctx: typer.Context, given: dict[str, Any], as_json: bool) -> None:
-    try:
-        query = RunQuery(**given)
-    except ValidationError as exc:
-        error = exc.errors()[0]
-        where = ".".join(map(str, error["loc"]))
-        fail(f"invalid filter: {where + ': ' if where else ''}{error['msg']}", code=2)
-    with _storage(database_url(ctx)) as storage:
+def _list_matching_runs(ctx: typer.Context, query: RunQuery, as_json: bool, as_table: bool) -> None:
+    with _storage(database_url(ctx)) as storage, _run_errors():
         if not isinstance(storage, QueryableStorage):
             fail("the storage does not support queries")
-        try:
-            page = storage.query_runs(query)
-        except StorageError as exc:
-            fail(str(exc))
+        page = storage.query_runs(query)
     if as_json:
         echo_json(page.model_dump(mode="json"))
         return
     if not page.runs:
         echo("No matching runs on this page." if page.total else "No matching runs found.")
-    for run in page.runs:
-        echo(_run_line(run))
-    if page.runs:
-        echo(f"Runs {page.offset + 1}-{page.offset + len(page.runs)} of {page.total}")
+        return
+    if as_table:
+        _print_table(page.runs)
+    else:
+        for run in page.runs:
+            echo(_run_line(run))
+    echo(f"Runs {page.offset + 1}-{page.offset + len(page.runs)} of {page.total}")
+
+
+def _print_table(runs: Iterable[AgentRun]) -> None:
+    table = Table()
+    for name in ("Run", "Started", "Agent", "Framework", "Status", "Duration"):
+        table.add_column(name, no_wrap=name not in ("Agent", "Framework"))
+    for run in runs:
+        trace = RunTrace(run=run)
+        table.add_row(
+            str(run.id)[:SHORT_ID],
+            f"{run.started_at:%Y-%m-%d %H:%M:%S}" if run.started_at else "-",
+            Text(printable(run.agent_name)),
+            Text(printable(trace.framework or "-")),
+            str(run.status),
+            format_seconds(trace.run_duration.seconds) if trace.run_duration else "-",
+        )
+    with closed_output():
+        # A file has no width to respect, so nothing needs to be cut there.
+        console.print(table, width=None if is_terminal() else 200)
 
 
 def _run_line(run: AgentRun) -> str:
@@ -418,6 +409,7 @@ def _write_file(path: Path, write: Any) -> None:
         raise
 
 
+app.command("run-stats")(run_stats)
 for _name, _command in COMMANDS.items():
     app.command(_name)(_command)
 

@@ -19,6 +19,7 @@ from agentguard.storage import (
 )
 
 LATEST = "latest"
+SHORT_ID = 8  # Characters of an ID in a table.
 RUN_HELP = "Run ID, its first characters (at least 4), or latest."
 EVALUATION_HELP = "Evaluation ID, its first characters (at least 4), baseline name, or latest."
 _PREFIX = re.compile(r"[0-9a-f][0-9a-f-]{3,34}")

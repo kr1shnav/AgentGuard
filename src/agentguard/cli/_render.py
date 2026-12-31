@@ -138,7 +138,7 @@ def _label(span: Span) -> str:
 def _span(span: Span) -> str:
     details = []
     if span.duration:
-        details.append(_seconds(span.duration.seconds))
+        details.append(format_seconds(span.duration.seconds))
     if span.status is not SpanStatus.COMPLETED:
         details.append(span.status.value)
     if span.cached:
@@ -168,14 +168,15 @@ def _notes(failure: Failure) -> str:
     return f" ({', '.join(notes)})" if notes else ""
 
 
-def _seconds(seconds: float) -> str:
+def format_seconds(seconds: float) -> str:
+    """Return a time in a unit that suits it."""
     return f"{seconds:.3f} s" if seconds >= 1 else f"{seconds * 1000:.1f} ms"
 
 
 def _duration(duration: Duration | None) -> str:
     if duration is None:
         return "unknown"
-    return f"{_seconds(duration.seconds)} ({duration.source})"
+    return f"{format_seconds(duration.seconds)} ({duration.source})"
 
 
 def _tokens(tokens: TokenTotals) -> str:
@@ -223,9 +224,9 @@ def _operation(metrics: OperationMetrics) -> str:
         ("time to first token", metrics.time_to_first_token),
     ):
         if stats:
-            mean = "unknown" if stats.mean_seconds is None else _seconds(stats.mean_seconds)
-            parts.append(f"{name} mean {mean}, max {_seconds(stats.max_seconds)}")
+            mean = "unknown" if stats.mean_seconds is None else format_seconds(stats.mean_seconds)
+            parts.append(f"{name} mean {mean}, max {format_seconds(stats.max_seconds)}")
     return ", ".join(parts)
 
 
-__all__ = ["render_metrics", "render_trace"]
+__all__ = ["format_seconds", "render_metrics", "render_trace"]
