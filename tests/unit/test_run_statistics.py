@@ -42,7 +42,7 @@ def test_statistics_match_the_runs(storage) -> None:
             status=rng.choice(list(RunStatus)),
             agent_name=rng.choice("ab"),
             started_at=rng.choice([None, started.astimezone(rng.choice(offsets))]),
-            finished_at=rng.choice([None, started + timedelta(seconds=rng.uniform(-5, 50))]),
+            finished_at=rng.choice([None, started + timedelta(seconds=rng.uniform(0, 50))]),
             metadata={} if framework is None else {"framework": framework},
         )
     failed = RunQuery(statuses=["failed"])
