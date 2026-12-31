@@ -12,6 +12,16 @@ from agentguard.evaluation.evaluators import (
     load_evaluators,
     load_evaluators_file,
 )
+from agentguard.evaluation.judge import (
+    AsyncJudgeModel,
+    JudgeModel,
+    JudgeRequest,
+    JudgeResponse,
+    ModelJudge,
+)
+from agentguard.evaluation.langchain_judge import (
+    LangChainJudgeModel,
+)
 from agentguard.evaluation.results import (
     CostAggregate,
     DatasetInfo,
@@ -31,6 +41,7 @@ from agentguard.evaluation.results import (
 )
 
 __all__ = [
+    "AsyncJudgeModel",
     "CostAggregate",
     "DatasetInfo",
     "Efficiency",
@@ -43,8 +54,13 @@ __all__ = [
     "ExactMatch",
     "FigureAggregate",
     "ForbiddenContent",
+    "JudgeModel",
+    "JudgeRequest",
+    "JudgeResponse",
     "JudgeUsage",
+    "LangChainJudgeModel",
     "ModelCall",
+    "ModelJudge",
     "PhraseCoverage",
     "Reliability",
     "Score",
