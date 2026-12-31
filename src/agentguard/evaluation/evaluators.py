@@ -35,7 +35,8 @@ from agentguard.observability.pricing import Amount, Currency, format_amount
 from agentguard.testing import AgentTestCase, CheckStatus, Execution
 from agentguard.testing.assertions import OutputEquals, Texts
 from agentguard.testing.cases import parse_definition
-from agentguard.testing.results import excerpt
+from agentguard.testing.results import excerpt, plain
+from agentguard.testing.runner import copy_case
 
 _INCOMPLETE_TOOLS = "not every tool call of the run was recorded"
 
@@ -461,8 +462,8 @@ def run_evaluator(
 ) -> tuple[Score, ...]:
     """Evaluate an execution. An exception becomes an ``error`` score for each criterion."""
     try:
-        return _checked(evaluator, tuple(evaluator.evaluate(case, execution)))
-    except Exception as error:
+        return _checked(evaluator, tuple(evaluator.evaluate(*_given(evaluator, case, execution))))
+    except (Exception, SystemExit) as error:
         return _failed(evaluator, error)
 
 
@@ -471,9 +472,19 @@ async def arun_evaluator(
 ) -> tuple[Score, ...]:
     """Evaluate like ``run_evaluator``, without blocking for evaluators that wait."""
     try:
-        return _checked(evaluator, tuple(await evaluator.aevaluate(case, execution)))
-    except Exception as error:
+        given = _given(evaluator, case, execution)
+        return _checked(evaluator, tuple(await evaluator.aevaluate(*given)))
+    except (Exception, SystemExit) as error:
         return _failed(evaluator, error)
+
+
+def _given(
+    evaluator: Evaluator, case: AgentTestCase, execution: Execution
+) -> tuple[AgentTestCase, Execution]:
+    """Return copies for evaluators of the user, which could change what others see."""
+    if type(evaluator).__module__.startswith("agentguard."):
+        return case, execution
+    return copy_case(case), execution.model_copy(deep=True)
 
 
 def _checked(evaluator: Evaluator, scores: tuple[Score, ...]) -> tuple[Score, ...]:
@@ -484,13 +495,13 @@ def _checked(evaluator: Evaluator, scores: tuple[Score, ...]) -> tuple[Score, ..
     if sorted(score.criterion for score in scores) == sorted(evaluator.criteria) and all(
         (score.evaluator, score.origin) == (evaluator.label, evaluator.origin) for score in scores
     ):
-        return scores
+        return tuple(score.model_copy(update={"details": plain(score.details)}) for score in scores)
     calls = [score.model_call for score in scores if score.model_call is not None]
     message = "the evaluator returned scores which do not match its name, origin, and criteria"
     return _errors(evaluator, message, {}, calls)
 
 
-def _failed(evaluator: Evaluator, error: Exception) -> tuple[Score, ...]:
+def _failed(evaluator: Evaluator, error: BaseException) -> tuple[Score, ...]:
     message = f"the evaluator raised {type(error).__name__}"
     return _errors(evaluator, message, {"reason": str(error)}, [])
 

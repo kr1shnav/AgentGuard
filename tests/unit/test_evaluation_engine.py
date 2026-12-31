@@ -21,7 +21,7 @@ from agentguard.evaluation import (
     compare_evaluations,
 )
 from agentguard.observability import TokenUsage
-from agentguard.storage import SQLiteStorageBackend, StorageError
+from agentguard.storage import SQLiteStorageBackend, StorageError, TransientStorageError
 from agentguard.testing import AgentTestCase, AgentTestSuite
 
 SECRET = "the secret answer"
@@ -290,3 +290,90 @@ def test_regression_between_two_evaluations(evaluate, traces) -> None:
     assert [case.case_id for case in comparison.cases] == ["b"]
     same = compare_evaluations(before.evaluation, before.cases, before.evaluation, before.cases)
     assert same.verdict is Verdict.NO_SIGNIFICANT_CHANGE
+
+
+class Calling(Evaluator):
+    """An evaluator of a user which calls a model by itself."""
+
+    origin = "model"
+    type: str = "calling"
+
+    @property
+    def criteria(self):
+        return ("x",)
+
+    def evaluate(self, case, execution):
+        raise AssertionError("must not be called")
+
+
+def test_disabling_model_calls_covers_every_model_evaluator(evaluate, monkeypatch) -> None:
+    monkeypatch.setenv("AGENTGUARD_DISABLE_MODEL_CALLS", "enabled")  # Unclear, so disabled.
+    result = evaluate(dataset("a"), evaluators=[Calling()], allow_model_calls=True)
+    assert result.cases[0].scores[0].message == "model calls are disabled"
+
+
+class Meddling(Evaluator):
+    type: str = "meddling"
+
+    @property
+    def criteria(self):
+        return ("x",)
+
+    def evaluate(self, case, execution):
+        if case.id == "exit":
+            raise SystemExit(0)
+        execution.run.metadata["changed"] = True
+        execution.content.output.value["n"] = 2
+        case.expected_output["n"] = 2
+        return [self.scored("x", 1, "", details={"odd": object()})]
+
+
+def test_evaluators_cannot_change_or_end_the_evaluation(evaluate, traces, results) -> None:
+    cases = [AgentTestCase(id=i, expected_output={"n": 1}) for i in ("exit", "change")]
+    runs = {case.id: save(traces, output={"n": 1}) for case in cases}
+    result = evaluate(
+        CaseDataset("d", cases), runs=runs, evaluators=[Meddling(), ExactMatch()], store=results
+    )
+    assert [case.scores[0].status for case in result.cases] == ["error", "scored"]
+    assert [case.scores[1].value for case in result.cases] == [1, 1]
+    assert result.evaluation.is_complete
+
+
+def test_huge_reported_usage(evaluate, traces, results) -> None:
+    def target(case, run_id):
+        run, events = record(llm(10**400, 1), run_id=run_id)
+        traces.save_run(run)
+        for event in events:
+            traces.save_event(event)
+
+    first = evaluate(dataset("a"), target, store=results)
+    assert first.evaluation.summary.total_tokens.known == 1
+    assert first.evaluation.summary.total_tokens.total is None
+    second = evaluate(dataset("a"), store=results)
+    for old, new in ((first, second), (second, first)):
+        compare_evaluations(old.evaluation, old.cases, new.evaluation, new.cases)
+
+
+def test_writes_are_repeated_while_the_database_is_locked(evaluate, results, monkeypatch) -> None:
+    monkeypatch.setattr("agentguard.evaluation.engine.time.sleep", lambda delay: None)
+    original, failures = results.add_cases, []
+
+    def add_cases(*arguments):
+        if len(failures) < 2:
+            failures.append(1)
+            raise TransientStorageError("locked")
+        original(*arguments)
+
+    monkeypatch.setattr(results, "add_cases", add_cases)
+    assert evaluate(dataset("a", "b"), store=results).evaluation.is_complete
+    assert len(failures) == 2
+
+
+def test_two_broken_evaluations_are_not_unchanged(evaluate) -> None:
+    def crash(case, run_id):
+        raise RuntimeError
+
+    first, second = (evaluate(dataset("a", "b"), crash) for _ in range(2))
+    comparison = compare_evaluations(first.evaluation, first.cases, second.evaluation, second.cases)
+    assert comparison.verdict is Verdict.INCOMPARABLE
+    assert not comparison.is_conclusive

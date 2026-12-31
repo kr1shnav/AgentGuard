@@ -24,7 +24,8 @@ class Evaluator(BaseModel, ABC):
     A subclass defines ``type``, ``criteria``, and ``evaluate``. ``version``
     must change whenever the same execution would get another score, because
     results of different versions are not compared. ``name`` distinguishes
-    several evaluators of a type and is the type by default.
+    several evaluators of a type and is the type by default. An evaluator which
+    calls a model must have the ``origin`` ``model``, so that it can be disabled.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")

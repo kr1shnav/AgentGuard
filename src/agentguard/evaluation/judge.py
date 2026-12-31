@@ -271,9 +271,9 @@ class ModelJudge(Evaluator):
 
 
 def model_calls_disabled() -> bool:
-    """Tell whether the environment forbids calls of judge models."""
+    """Tell whether the environment forbids calls of models. An unknown value does."""
     value = os.environ.get(DISABLE_VARIABLE, "")
-    return value.strip().casefold() in ("1", "true", "yes", "on")
+    return value.strip().casefold() not in ("", "0", "false", "no", "off")
 
 
 def _unfenced(text: str) -> str:

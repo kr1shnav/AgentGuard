@@ -214,7 +214,7 @@ class ScoreAggregate(_Frozen):
 
 
 class FigureAggregate(_Frozen):
-    """Sum and mean of a figure over the ``known`` cases, ``None`` without any."""
+    """Sum and mean of a figure over the ``known`` cases, ``None`` without any or if too large."""
 
     known: int = 0
     total: float | None = None
@@ -266,7 +266,7 @@ class Evaluation(_Frozen):
 
 
 class SummaryBuilder:
-    """Aggregate cases one at a time, keeping only their numbers."""
+    """Aggregate cases one at a time, keeping their figures and scores without any content."""
 
     def __init__(self) -> None:
         self._statuses: list[CaseStatus] = []
@@ -333,7 +333,10 @@ def _aggregate(
 def _figure(values: list[float] | list[int]) -> FigureAggregate:
     if not values:
         return FigureAggregate()
-    total = math.fsum(values)
+    try:
+        total = math.fsum(values)
+    except OverflowError:  # Reported figures can be any number.
+        return FigureAggregate(known=len(values))
     return FigureAggregate(known=len(values), total=total, mean=total / len(values))
 
 

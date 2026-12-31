@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import aclosing
@@ -14,6 +15,7 @@ from uuid import UUID
 from agentguard.evaluation.datasets import Dataset, SuiteDataset
 from agentguard.evaluation.evaluator import Evaluator
 from agentguard.evaluation.evaluators import arun_evaluator, run_evaluator
+from agentguard.evaluation.judge import model_calls_disabled
 from agentguard.evaluation.results import (
     EvaluatedCase,
     Evaluation,
@@ -26,7 +28,9 @@ from agentguard.evaluation.results import (
 from agentguard.evaluation.store import EvaluationStore
 from agentguard.observability import PricingTable
 from agentguard.storage.async_protocol import AsyncStorageBackend
+from agentguard.storage.exceptions import TransientStorageError
 from agentguard.storage.protocol import StorageBackend
+from agentguard.storage.retry import RetryPolicy
 from agentguard.testing import AgentTestCase, AgentTestSuite, AsyncCaseRunner, CaseRunner, Executed
 from agentguard.testing.runner import AsyncTarget, Target, in_order
 
@@ -92,15 +96,17 @@ class _Setup:
         """Return the scores of an evaluator that must not or cannot be called."""
         if executed.execution is None:
             message = "there is no run to evaluate"
-        elif evaluator.origin is ScoreOrigin.MODEL and not self.allow_model_calls:
+        elif evaluator.origin == ScoreOrigin.MODEL and not self.allow_model_calls:
             message = "model calls are not allowed"
+        elif evaluator.origin == ScoreOrigin.MODEL and model_calls_disabled():
+            message = "model calls are disabled"
         else:
             return None
         return [evaluator.unavailable(criterion, message) for criterion in evaluator.criteria]
 
 
 class _Session:
-    """One evaluation in progress. Every case is stored as soon as it is evaluated."""
+    """One evaluation in progress. Every case is stored before it is reported."""
 
     def __init__(
         self,
@@ -120,14 +126,14 @@ class _Session:
 
     def start(self) -> None:
         if self._setup.store is not None:
-            self._setup.store.start(Evaluation(info=self._info))
+            _repeat(self._setup.store.start, Evaluation(info=self._info))
 
     def save(self, case: EvaluatedCase) -> EvaluatedCase:
         """Store a case and return it as it is reported."""
         if not self._setup.include_content:
             case = case.without_content()
         if self._setup.store is not None:
-            self._setup.store.add_cases(self._info.id, [case])
+            _repeat(self._setup.store.add_cases, self._info.id, [case])
         return case
 
     def report(self, case: EvaluatedCase) -> None:
@@ -144,7 +150,7 @@ class _Session:
             finished_at=datetime.now(timezone.utc),
         )
         if self._setup.store is not None:
-            self._setup.store.finish(evaluation)
+            _repeat(self._setup.store.finish, evaluation)
         return EvaluationResult(evaluation, tuple(self._cases))
 
 
@@ -234,6 +240,8 @@ class AsyncEvaluationRunner:
 
     The limit includes the evaluators, so there are never more simultaneous
     judge calls than cases. ``timeout`` limits each call of the target in seconds.
+    Results are stored in the order of the cases, so an interruption also loses
+    those that waited for an earlier case.
     """
 
     def __init__(
@@ -306,6 +314,16 @@ class AsyncEvaluationRunner:
             async for case in results:
                 session.report(await asyncio.to_thread(session.save, case))
         return await asyncio.to_thread(session.finish)
+
+
+def _repeat(operation: Callable[..., None], *arguments: Any) -> None:
+    """Repeat a write for a limited time while the database is locked."""
+    for delay in RetryPolicy().delays():
+        try:
+            return operation(*arguments)
+        except TransientStorageError:
+            time.sleep(delay)
+    operation(*arguments)
 
 
 def _check_case_ids(dataset: Dataset, runs: Mapping[str, UUID]) -> None:
