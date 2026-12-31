@@ -291,7 +291,8 @@ def compare(
     everything could be compared. Every other failure is 2.
     """
     tolerances = _parse_tolerances(tolerance or [])
-    with open_storage(database_url(ctx), create_evaluation_store, 2) as store, _errors(2):
+    stored = open_storage(database_url(ctx), create_evaluation_store, 2, reading=True)
+    with stored as store, _errors(2):
         old, new = store.resolve(baseline), store.resolve(current)
         result = compare_evaluations(
             old,
@@ -322,7 +323,7 @@ def show_evaluation(
 ) -> None:
     """Show a stored evaluation with its cases."""
     statuses = [item for item in CaseStatus if item is not CaseStatus.PASSED] if failures else None
-    with open_storage(database_url(ctx), create_evaluation_store) as store, _errors():
+    with open_storage(database_url(ctx), create_evaluation_store, reading=True) as store, _errors():
         found = store.resolve(evaluation)
         cases = store.iter_cases(found.info.id, statuses)
         if as_json:
@@ -342,7 +343,7 @@ def list_evaluations(
     as_json: JsonOption = False,
 ) -> None:
     """List stored evaluations, the latest first, with their baseline names."""
-    with open_storage(database_url(ctx), create_evaluation_store) as store, _errors():
+    with open_storage(database_url(ctx), create_evaluation_store, reading=True) as store, _errors():
         evaluations = store.list(limit=limit, offset=offset, name=name)
         baselines: dict[UUID, list[str]] = {}
         for label, evaluation_id in store.list_baselines().items():
@@ -374,7 +375,7 @@ def set_baseline(
     evaluation: Annotated[str, typer.Argument(help="Evaluation ID or baseline name.")],
 ) -> None:
     """Give a complete evaluation a baseline name, replacing its previous evaluation."""
-    with open_storage(database_url(ctx), create_evaluation_store) as store, _errors():
+    with open_storage(database_url(ctx), create_evaluation_store, reading=True) as store, _errors():
         found = store.resolve(evaluation)
         try:
             store.set_baseline(name, found.info.id)

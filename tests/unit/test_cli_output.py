@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from uuid import UUID
 
 import pytest
 from typer.testing import CliRunner
@@ -91,8 +92,15 @@ def test_unusable_database_is_named(tmp_path) -> None:
     text = tmp_path / ("long name " * 10 + ".txt")
     text.write_text("not a database" * 100)
     (tmp_path / "file").write_text("")
-    for path in (text, tmp_path, tmp_path / "file" / "db.sqlite"):
-        result = invoke(path, "list-runs")
+    suite = tmp_path / "suite.json"
+    suite.write_text('{"name": "s", "cases": [{"id": "a"}]}')
+    writing = ("test", str(suite), "--run", f"a={UUID(int=1)}")
+    for path, arguments in (
+        (text, ["list-runs"]),
+        (tmp_path, ["list-runs"]),
+        (tmp_path / "file" / "db.sqlite", writing),
+    ):
+        result = invoke(path, *arguments)
         assert result.exit_code == 1
         assert str(path) in result.stderr
         assert "Traceback" not in result.stderr
@@ -104,3 +112,25 @@ def test_export_into_a_directory(database, tmp_path) -> None:
         result = invoke(database, "export", run_id, "--output", str(tmp_path), *options)
         assert result.exit_code == 2
         assert "is a directory" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [
+        (["list-runs"], 0),
+        (["list-runs", "--json"], 0),
+        (["list-evaluations"], 0),
+        (["show-run", str(UUID(int=1))], 2),
+        (["inspect-run", str(UUID(int=1))], 2),
+        (["show-evaluation", "main"], 2),
+        (["compare", "a", "b"], 2),
+        (["set-baseline", "a", "b"], 2),
+    ],
+)
+def test_reading_does_not_create_a_database(tmp_path, arguments, code) -> None:
+    missing = tmp_path / "typo" / "db.sqlite"
+    result = invoke(missing, *arguments)
+    assert result.exit_code == code
+    assert f"the database {missing} does not exist yet" in result.stderr
+    assert "exist yet" not in result.stdout
+    assert list(tmp_path.iterdir()) == []

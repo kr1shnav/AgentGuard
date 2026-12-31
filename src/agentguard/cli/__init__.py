@@ -71,7 +71,7 @@ def _main(
 
 
 def _storage(database_url: str | None) -> AbstractContextManager[StorageBackend]:
-    return open_storage(database_url, create_storage_backend)
+    return open_storage(database_url, create_storage_backend, reading=True)
 
 
 def _timestamp(value: str | None) -> datetime | None:

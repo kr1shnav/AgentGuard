@@ -18,7 +18,12 @@ from rich.markup import escape
 
 from agentguard.config import StorageConfig
 from agentguard.observability import PricingTable
-from agentguard.storage import StorageBackend, StorageError, create_storage_backend
+from agentguard.storage import (
+    StorageBackend,
+    StorageError,
+    create_storage_backend,
+    database_file,
+)
 
 error_console = Console(stderr=True)
 
@@ -34,17 +39,31 @@ def fail(message: str, *, code: int = 1) -> NoReturn:
     raise typer.Exit(code=code)
 
 
+def note(message: str) -> None:
+    """Tell the user something without changing the output of the command."""
+    error_console.print(f"[yellow]Note:[/yellow] {escape(message)}", soft_wrap=True)
+
+
 @contextmanager
 def open_storage(
     database_url: str | None,
     create: Callable[[StorageConfig | None], Any] = create_storage_backend,
     error_code: int = 1,
+    *,
+    reading: bool = False,
 ) -> Iterator[Any]:
-    """Open the storage which ``create`` returns for the configured database."""
+    """Open the storage which ``create`` returns for the configured database.
+
+    A missing database is only created for writing. Otherwise it would hide that
+    the path is wrong.
+    """
     try:
         config = StorageConfig(database_url) if database_url is not None else StorageConfig()
     except ValueError as exc:
         fail(str(exc), code=error_code)
+    if reading and (missing := _missing_file(config)):
+        note(f"the database {missing} does not exist yet")
+        config = StorageConfig.in_memory()
     try:
         backend: StorageBackend = create(config)
     except StorageError as exc:
@@ -55,6 +74,14 @@ def open_storage(
         yield backend
     finally:
         backend.close()
+
+
+def _missing_file(config: StorageConfig) -> Path | None:
+    try:
+        file = database_file(str(config.database_url))
+    except ValueError:
+        return None
+    return None if file.exists() else file
 
 
 def parse_run_id(value: str) -> UUID:
