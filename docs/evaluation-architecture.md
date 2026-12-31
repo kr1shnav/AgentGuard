@@ -129,6 +129,12 @@ Every result is written as soon as its case is evaluated, so memory need not gro
 
 An evaluation refers to its runs by ID without a foreign key. Deleting a run does not change a result which has already been reported.
 
+## Command line
+
+`test` checks and stores nothing. Its exit code tells whether every case passed. `evaluate` scores and stores. Its exit code tells only whether the evaluation was completed, because a score below 1 is a normal result. `compare` tells whether there is a regression, and has a separate exit code if not everything could be compared. `list-evaluations` and `set-baseline` exist because IDs must be found and a baseline must be named.
+
+A target or evaluator is named as `MODULE:NAME` and imported, so it runs with the rights of the user, like a test in any test framework. Definition files alone never import or execute code.
+
 ## Privacy
 
 Results can quote inputs and outputs, which is what makes a failure understandable. They do so only in the fields `expected`, `actual`, and `details`; `message` contains none. `include_content=False` leaves those fields out before anything is stored. Content that was not captured is not available to evaluators either.

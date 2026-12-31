@@ -27,6 +27,7 @@ from agentguard.cli._common import (
     parse_metadata,
     parse_run_id,
 )
+from agentguard.cli._evaluation import COMMANDS
 from agentguard.cli._render import render_metrics, render_trace
 from agentguard.core.enums import RunStatus
 from agentguard.observability import (
@@ -342,6 +343,10 @@ def _write_file(path: Path, write: Any) -> None:
     except BaseException:
         os.unlink(name)
         raise
+
+
+for _name, _command in COMMANDS.items():
+    app.command(_name)(_command)
 
 
 def main() -> None:
