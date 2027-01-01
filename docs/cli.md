@@ -1,6 +1,6 @@
 # CLI Reference
 
-`agentguard` inspects recorded runs, tests agents, and compares evaluations. `agentguard COMMAND --help` lists the options of a command with examples. For a first tour, see the [quickstart](quickstart.md).
+`agentguard` inspects recorded runs, tests agents, and compares evaluations. `agentguard COMMAND --help` lists the options of a command with examples. For a first look, run [`agentguard demo`](#demo), or follow the [quickstart](quickstart.md).
 
 ```text
 agentguard [GLOBAL OPTIONS] COMMAND [ARGUMENTS] [OPTIONS]
@@ -33,7 +33,7 @@ The first of these that is set selects the database:
 
 The value is a path or a SQLite URL such as `sqlite:///demo.sqlite`. A relative path starts at the current directory. Other databases are not supported.
 
-`test` and `evaluate` create a missing database, with its directory, because they record runs. All other commands only print a note to standard error and behave as if the database were empty.
+`test` and `evaluate` create a missing database, with its directory, because they record runs. `demo` uses a database of its own and refuses `--database-url`. All other commands only print a note to standard error and behave as if the database were empty.
 
 `~` at the start is your home directory.
 
@@ -205,6 +205,8 @@ Gives an evaluation a name, or moves the name to it. Only a complete evaluation 
 agentguard set-baseline main latest
 ```
 
+`--json` prints [JSON](#json-output).
+
 ### `compare`
 
 Compares an evaluation with an earlier one: first the baseline, then the current one. See [regression testing](regression-testing.md).
@@ -217,6 +219,8 @@ agentguard compare main latest  # 0, 1, or 3: see the exit codes
 | --- | --- |
 | `--tolerance METRIC=VALUE` | Allowed [deviation](regression-testing.md#tolerances), such as `0.05` or `10%`; repeatable |
 | `--common-cases` | Compare different datasets by the cases that they share |
+| `--output FILE`, `-o` | Also write the JSON document to this file. An existing file is refused |
+| `--force` | Replace the file of `--output` |
 | `--json` | [JSON](#json-output) |
 
 ### `list-evaluations`
@@ -237,13 +241,27 @@ Shows an evaluation with its cases and scores.
 agentguard show-evaluation main
 ```
 
-`--failures` lists only the cases that did not pass. `--json` prints [JSON](#json-output).
+`--failures` lists only the cases that did not pass. `--json` prints [JSON](#json-output). `--output FILE` or `-o` also writes the JSON document to a file, and `--force` replaces an existing one.
 
 ## Setup
 
+### `demo`
+
+Records a scripted agent, evaluates it and a worse version, and compares them. It needs no API key and no network. The [demo guide](../examples/demo/README.md) describes what it shows.
+
+```shell
+agentguard demo
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--output DIRECTORY` | Where to write; `agentguard-demo` by default. A directory with other files is refused |
+| `--reset` | Delete the files of an earlier demo first. Without it, the demo adds to its database |
+| `--json` | [JSON](#json-output) |
+
 ### `doctor`
 
-Checks Python, the packages, the integrations, and the database. It changes nothing and shows no credentials, but it prints local paths.
+Checks Python, the packages, the integrations, whether model judges are disabled, and the database. It changes nothing and shows no credentials, but it prints local paths.
 
 ```shell
 agentguard doctor
@@ -269,7 +287,9 @@ agentguard doctor
 | `evaluate`, `show-evaluation` | `info`, `summary`, `finished_at`, `is_complete`, `cases` |
 | `list-evaluations` | A list of such documents without `cases`, but with `baselines` |
 | `compare` | `baseline`, `current`, `compared_cases`, `issues`, `metrics`, `cases`, `has_regressions`, `is_conclusive`, `verdict` |
-| `doctor` | `ok`, `version`, and `checks` with `id`, `status`, `message`, `fix` |
+| `set-baseline` | `baseline`, `evaluation_id` |
+| `demo` | `ok`, `problems`, `database`, `export`, `runs`, `evaluations`, `baseline`, `comparison` |
+| `doctor` | `ok`, `version`, `database` with `path` and `source`, and `checks` with `id`, `status`, `message`, `fix` |
 
 Unknown values are `null`. Only the export has a version of its own, so prefer it for data that you keep.
 
@@ -297,6 +317,7 @@ Some codes need care:
 - `evaluate` exits with 0 even if every case failed. Use `test` or `compare` to fail a build.
 - `list-runs`, `list-evaluations`, and `run-stats` exit with 0 if the database does not exist. `doctor` does too.
 - `set-baseline` exits with 1, not 2, if the evaluation is incomplete.
+- `demo` exits with 0 although a run fails and a version is worse, because both are intended. It exits with 1 if anything else goes wrong.
 - `agentguard` without a command prints the help and exits with 2.
 - A command whose output is closed early, for example by `head`, exits with 1.
 
@@ -305,7 +326,7 @@ Some codes need care:
 - Set `AGENTGUARD_DATABASE_URL` once for all commands.
 - Stop if `evaluate` fails. Otherwise `latest` is still the previous evaluation. If that is the baseline, `compare main latest` compares it with itself and exits with 0, with a note on standard error.
 - Treat code 3 of `compare` as a failure, unless you accept an incomplete comparison.
-- Use `export --output FILE` rather than `>`. The file is complete or not written at all, and its encoding does not depend on the shell.
+- Use `--output FILE` of `export`, `compare`, and `show-evaluation` rather than `>`. The file is complete or not written at all, and its encoding does not depend on the shell.
 - `AGENTGUARD_DISABLE_MODEL_CALLS=1` makes sure that no [judge](evaluators.md#model-judges) calls a model.
 
 In a POSIX shell, with a baseline `main` in the database:
