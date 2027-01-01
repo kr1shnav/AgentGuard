@@ -116,6 +116,14 @@ def test_export_to_stdout_and_file(invoke, recording, tmp_path) -> None:
     assert not list(tmp_path.glob(".out*"))
 
 
+def test_export_never_replaces_its_database(invoke, tmp_path) -> None:
+    path = tmp_path / "runs.sqlite"
+    before = path.read_bytes()
+    result = invoke("export", "-o", str(tmp_path / "." / "runs.sqlite"), "--force")
+    assert result.exit_code == 2 and "is the database" in result.stderr
+    assert path.read_bytes() == before
+
+
 def test_failed_export_leaves_no_file(invoke, tmp_path) -> None:
     path = tmp_path / "out.json"
     path.write_text("old")

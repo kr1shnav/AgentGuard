@@ -19,6 +19,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from agentguard.config import StorageConfig
+from agentguard.diagnostics import database_path
 from agentguard.observability import PricingTable
 from agentguard.storage import (
     StorageBackend,
@@ -182,6 +183,21 @@ def closed_output() -> Iterator[None]:
         with open(os.devnull, "wb") as nowhere:
             os.dup2(nowhere.fileno(), sys.stdout.fileno())
         raise BrokenPipeError(errno.EPIPE, "the output was closed") from exc
+
+
+def check_output(ctx: typer.Context, path: Path | None, force: bool) -> None:
+    """Refuse to replace a file without ``--force``, and the database in any case."""
+    if path is None:
+        return
+    if path.is_dir():
+        fail(f"{path} is a directory; name a file", code=2)
+    if not path.is_file():
+        return
+    database = database_path(database_url(ctx))
+    if database is not None and database.exists() and path.samefile(database):
+        fail(f"{path} is the database; choose another file", code=2)
+    if not force:
+        fail(f"file exists: {path}; use --force to replace it", code=2)
 
 
 def write_file(path: Path, write: Callable[[TextIO], Any]) -> None:

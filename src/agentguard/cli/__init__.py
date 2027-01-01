@@ -18,6 +18,7 @@ from agentguard.cli._common import (
     AllOption,
     JsonOption,
     PricingOption,
+    check_output,
     closed_output,
     database_url,
     echo,
@@ -430,8 +431,7 @@ def export(
 ) -> None:
     """Export a run with its spans, metrics, failures, and events."""
     table = load_pricing(pricing)
-    if output is not None and output.is_file() and not force:
-        fail(f"file exists: {output}; use --force to replace it", code=2)
+    check_output(ctx, output, force)
 
     def write(stream: Any) -> None:
         write_trace(
@@ -451,8 +451,6 @@ def export(
                 write(sys.stdout)
                 sys.stdout.flush()
             return
-        if output.is_dir():
-            fail(f"{output} is a directory; name a file", code=2)
         try:
             write_file(output, write)
         except OSError as exc:
