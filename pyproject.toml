@@ -38,6 +38,10 @@ agentguard = "agentguard.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentguard"]
 
+[tool.hatch.build.targets.wheel.force-include]
+# For the command "agentguard demo". An editable installation uses the directory itself.
+"examples/demo" = "agentguard/_demo"
+
 [tool.pytest.ini_options]
 addopts = "--strict-config --strict-markers"
 testpaths = ["tests"]
