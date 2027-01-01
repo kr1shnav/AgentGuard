@@ -86,7 +86,7 @@ Parallel nodes and subgraphs retain source namespace, node name, and parent cont
 
 ## Optional dependencies
 
-The base package stays lightweight. Each implemented adapter has its own extra: `agentguard[langgraph]` (`langgraph>=0.2,<1.0`), `agentguard[langchain]` (`langchain-core>=1.7.5,<2.0`), and `agentguard[openai-agents]` (`openai-agents>=0.28,<0.31`). Core imports no optional package. Each adapter's `check_optional_dependency()` reports a missing extra or unsupported version with an actionable message; the LangChain and OpenAI Agents SDK adapters also call it in `observe()`. Future `crewai` and custom integrations own their compatibility matrices.
+The base package stays lightweight. Each implemented adapter has its own extra: `agentguard[langgraph]` (`langgraph==0.6.11`), `agentguard[langchain]` (`langchain-core>=1.7.5,<2.0`), and `agentguard[openai-agents]` (`openai-agents>=0.28,<0.31`). Core imports no optional package. Each adapter's `check_optional_dependency()` reports a missing extra or unsupported version with an actionable message; the LangChain and OpenAI Agents SDK adapters also call it in `observe()`. Future `crewai` and custom integrations own their compatibility matrices.
 
 ## Reliability and errors
 
@@ -116,7 +116,7 @@ The abstraction stays small; framework-specific richness belongs in namespaced m
 
 The first adapter and its integration tests are now implemented in
 `agentguard.integrations.langgraph`. The tested public API is LangGraph `0.6.11`
-through the optional `langgraph>=0.2,<1.0` extra, with an explicit runtime check
+through the optional `langgraph==0.6.11` extra, with an explicit runtime check
 for that verified version. The adapter supports direct
 `stream()`/`astream()` consumption for `values`, `updates`, `messages`, `custom`,
 `debug`, `checkpoints`, `tasks`, and documented multi-mode tuples. It requires a caller-provided AgentGuard run

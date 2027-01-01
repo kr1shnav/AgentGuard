@@ -29,7 +29,7 @@ Other versions in the range are accepted but untested.
 
 An agent from `langchain.agents.create_agent` is a runnable and can be observed directly. This was checked once, by hand, with `langchain` 1.7.1, `langchain-core` 1.9.8, `langgraph` 1.3.6, and a fake tool-calling model: `invoke`, `ainvoke`, `stream`, and `astream` recorded the model and tool calls. It is not part of the test suite.
 
-`langchain>=1.0` requires `langgraph>=1.0`, so it cannot be installed together with the `agentguard[langgraph]` extra (`langgraph<1.0`). Use only the `langchain` extra in such an environment, and state `langchain>=1.0` explicitly: given an unbounded `langchain`, a resolver may silently select a very old release (0.0.27 in our check) instead of reporting the conflict.
+`langchain>=1.0` requires `langgraph>=1.0`, so it cannot be installed together with the `agentguard[langgraph]` extra (`langgraph==0.6.11`). Use only the `langchain` extra in such an environment, and state `langchain>=1.0` explicitly: given an unbounded `langchain`, a resolver may silently select a very old release (0.0.27 in our check) instead of reporting the conflict.
 
 ## Synchronous use
 

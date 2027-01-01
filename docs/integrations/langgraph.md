@@ -12,7 +12,7 @@ uv sync --extra dev --extra langgraph
 python -m pip install "agentguard[langgraph]"
 ```
 
-The project currently declares the extra as `langgraph>=0.2,<1.0`, but the adapter's verified compatibility is limited to LangGraph `0.6.11`. Core AgentGuard imports do not require LangGraph. Call `LangGraphAdapter.check_optional_dependency()` when an application requires the native LangGraph package; it raises `MissingOptionalDependencyError` when the package is unavailable and `UnsupportedFrameworkVersionError` for an unverified version. Graph-like test doubles can be used without installing LangGraph.
+The extra installs LangGraph `0.6.11`, the only version that the adapter is verified with. Core AgentGuard imports do not require LangGraph. Call `LangGraphAdapter.check_optional_dependency()` when an application requires the native LangGraph package; it raises `MissingOptionalDependencyError` when the package is unavailable and `UnsupportedFrameworkVersionError` for an unverified version. Graph-like test doubles can be used without installing LangGraph.
 
 ## Setup and synchronous use
 
