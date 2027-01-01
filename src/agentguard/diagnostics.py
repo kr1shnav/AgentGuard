@@ -155,13 +155,24 @@ def _check_model_calls() -> Check:
     return Check("model-calls", CheckStatus.INFO, message)
 
 
-def _check_database(database: str | None) -> Iterator[Check]:
+def database_source(database: str | None) -> str:
+    """Return what decides which database is used, if the command line gives ``database``."""
     if database is not None:
-        source = "--database-url"
-    elif os.environ.get(DATABASE_URL_ENV):
-        source = DATABASE_URL_ENV
-    else:
-        source = "default"
+        return "--database-url"
+    return DATABASE_URL_ENV if os.environ.get(DATABASE_URL_ENV) else "default"
+
+
+def database_path(database: str | None) -> Path | None:
+    """Return the configured file, or ``None`` if the database is not a file."""
+    try:
+        config = StorageConfig(database) if database is not None else StorageConfig()
+        return database_file(str(config.database_url))
+    except ValueError:
+        return None
+
+
+def _check_database(database: str | None) -> Iterator[Check]:
+    source = database_source(database)
     configure = f"set --database-url or {DATABASE_URL_ENV} to a file"
     try:
         config = StorageConfig(database) if database is not None else StorageConfig()
@@ -223,4 +234,4 @@ def _check_file(path: Path, where: str) -> Iterator[Check]:
     yield Check("contents", CheckStatus.INFO, f"runs: {runs}, evaluations: {evaluations}")
 
 
-__all__ = ["Check", "CheckStatus", "run_checks"]
+__all__ = ["Check", "CheckStatus", "database_path", "database_source", "run_checks"]

@@ -140,3 +140,21 @@ def test_shows_whether_model_calls_are_disabled(tmp_path, monkeypatch) -> None:
     assert checks(path)["model-calls"]["message"] == "allowed only with --allow-model-calls"
     monkeypatch.setenv(variable, "private")
     assert checks(path)["model-calls"]["message"] == f"disabled (from {variable})"
+
+
+def test_json_names_the_database_and_its_source(tmp_path, monkeypatch) -> None:
+    def database(*options, code=0):
+        return json.loads(run(*options, "doctor", "--json", code=code))["database"]
+
+    option, variable = tmp_path / "option.sqlite", tmp_path / "variable.sqlite"
+    monkeypatch.setenv("AGENTGUARD_DATABASE_URL", str(variable))
+    assert database() == {"path": str(variable), "source": "AGENTGUARD_DATABASE_URL"}
+    given = ("--database-url", str(option))
+    assert database(*given) == {"path": str(option), "source": "--database-url"}
+    # Such a URL can have a password.
+    unusable = {"path": None, "source": "--database-url"}
+    assert database("--database-url", "postgresql://me:secret@host/db", code=1) == unusable
+    monkeypatch.delenv("AGENTGUARD_DATABASE_URL")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    default = tmp_path / ".agentguard" / "agentguard.sqlite"
+    assert database() == {"path": str(default), "source": "default"}
