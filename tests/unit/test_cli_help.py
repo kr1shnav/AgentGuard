@@ -29,7 +29,7 @@ def test_commands_are_grouped() -> None:
         for name in (" Runs ", "list-runs  ", " Testing and evaluation ", " Setup ", "doctor  ")
     ]
     assert places == sorted(places)
-    assert list(GROUP.commands) == [*RUNS, *COMMANDS, "doctor"]
+    assert list(GROUP.commands) == [*RUNS, *COMMANDS, "demo", "doctor"]
     assert run("-h") == text
 
 

@@ -32,6 +32,7 @@ from agentguard.cli._common import (
     shown_items,
     write_file,
 )
+from agentguard.cli._demo import demo
 from agentguard.cli._doctor import doctor
 from agentguard.cli._evaluation import COMMANDS, EXAMPLES
 from agentguard.cli._find import RUN_HELP, SHORT_ID, find_evaluations_of_run, find_run_id
@@ -466,6 +467,7 @@ app.command(
 )(run_stats)
 for _name, _command in COMMANDS.items():
     app.command(_name, rich_help_panel=TESTING, epilog=examples(*EXAMPLES[_name]))(_command)
+app.command("demo", rich_help_panel=SETUP, epilog=examples("demo", "demo --output my-demo"))(demo)
 app.command("doctor", rich_help_panel=SETUP, epilog=examples("doctor", "doctor --json"))(doctor)
 
 
