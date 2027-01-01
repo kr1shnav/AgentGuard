@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
 from sqlalchemy import URL, make_url
 from sqlalchemy.exc import ArgumentError
+
+# The tables of AgentGuard. A file with other tables only belongs to another program.
+TABLES = frozenset({"runs", "events", "evaluations", "evaluation_cases", "evaluation_baselines"})
 
 
 def database_url(database: str) -> str | URL:
@@ -46,6 +51,17 @@ def read_only_url(database: str) -> str:
     ).render_as_string(hide_password=False)
 
 
+def stored_tables(path: Path) -> set[str]:
+    """Return the names of the tables in an existing SQLite file, without changing it.
+
+    Raises:
+        sqlite3.Error: If it cannot be read.
+    """
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as connection:
+        query = "SELECT name FROM sqlite_master WHERE type = 'table'"
+        return {name for (name,) in connection.execute(query)}
+
+
 def _file_url(database: str) -> URL:
     try:
         url = make_url("sqlite://" if database == ":memory:" else database_url(database))
@@ -56,4 +72,4 @@ def _file_url(database: str) -> URL:
     return url
 
 
-__all__ = ["database_file", "database_url", "read_only_url"]
+__all__ = ["TABLES", "database_file", "database_url", "read_only_url", "stored_tables"]

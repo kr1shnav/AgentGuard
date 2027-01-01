@@ -20,10 +20,10 @@ from agentguard.integrations.langchain import compat as langchain
 from agentguard.integrations.langgraph import LangGraphAdapter
 from agentguard.integrations.openai_agents import compat as openai_agents
 from agentguard.storage import database_file
+from agentguard.storage.locations import TABLES, stored_tables
 
 MINIMUM_PYTHON = (3, 11)
 CORE_PACKAGES = ("pydantic", "rich", "sqlalchemy", "typer")
-_TABLES = {"runs", "events", "evaluations", "evaluation_cases", "evaluation_baselines"}
 
 
 class CheckStatus(StrEnum):
@@ -184,9 +184,8 @@ def _check_database(database: str | None) -> Iterator[Check]:
 def _check_file(path: Path, where: str) -> Iterator[Check]:
     try:
         # sqlite3 rather than a backend, which would create missing tables.
+        tables = stored_tables(path)
         with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as connection:
-            query = "SELECT name FROM sqlite_master WHERE type = 'table'"
-            tables = {name for (name,) in connection.execute(query)}
             counts = {
                 name: connection.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
                 for name in ("runs", "evaluations")
@@ -194,9 +193,11 @@ def _check_file(path: Path, where: str) -> Iterator[Check]:
             }
     except sqlite3.Error as exc:
         fix = "choose another file, or check its permissions"
+        if "locked" in str(exc):
+            fix = "close the program that uses it, or try again later"
         yield Check("database", CheckStatus.ERROR, f"{where} cannot be read: {exc}", fix)
         return
-    if tables and not tables & _TABLES:
+    if tables and not tables & TABLES:
         fix = "choose another file; AgentGuard would add its tables to this one"
         message = f"{where} belongs to another program"
         yield Check("database", CheckStatus.WARNING, message, fix)

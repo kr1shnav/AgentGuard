@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import sqlite3
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -24,6 +25,7 @@ from agentguard.storage import (
     create_storage_backend,
     database_file,
 )
+from agentguard.storage.locations import TABLES, stored_tables
 
 error_console = Console(stderr=True)
 
@@ -68,15 +70,14 @@ def open_storage(
         config = StorageConfig(database_url) if database_url is not None else StorageConfig()
     except ValueError as exc:
         fail(str(exc), code=error_code)
-    if reading and (missing := _missing_file(config)):
-        note(f"the database {missing} does not exist yet")
+    if reading and not _has_content(config, error_code):
         config = StorageConfig.in_memory()
     try:
         backend: StorageBackend = create(config)
     except StorageError as exc:
-        fail(f"{exc}: {config.database_url}", code=error_code)
+        fail(f"{exc}: {_describe(config)}", code=error_code)
     except OSError as exc:
-        fail(f"cannot open {config.database_url}: {exc.strerror}", code=error_code)
+        fail(f"cannot open {_describe(config)}: {exc.strerror}", code=error_code)
     try:
         yield backend
     finally:
@@ -100,12 +101,34 @@ def is_terminal() -> bool:
     return sys.stdout.isatty()
 
 
-def _missing_file(config: StorageConfig) -> Path | None:
+def _has_content(config: StorageConfig, error_code: int) -> bool:
+    """Return whether there is something to read.
+
+    Opening a file with a backend would add tables to it, also to an empty one and
+    to that of another program.
+    """
     try:
         file = database_file(str(config.database_url))
     except ValueError:
-        return None
-    return None if file.exists() else file
+        return True
+    if not file.exists():
+        note(f"the database {file} does not exist yet")
+        return False
+    try:
+        tables = stored_tables(file)
+    except sqlite3.Error:
+        return True  # Opening it explains what is wrong.
+    if tables and not tables & TABLES:
+        fail(f"{file} is a database of another program", code=error_code)
+    return bool(tables)
+
+
+def _describe(config: StorageConfig) -> str:
+    """Return the database without the options of its URL, which can be secret."""
+    try:
+        return str(database_file(str(config.database_url)))
+    except ValueError:
+        return "in memory"
 
 
 def parse_run_id(value: str) -> UUID:

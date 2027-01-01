@@ -1,6 +1,7 @@
 """Output of stored text, and into files, pipes, and consoles of any kind."""
 
 import os
+import sqlite3
 import subprocess
 import sys
 from uuid import UUID
@@ -145,3 +146,38 @@ def test_reading_does_not_create_a_database(tmp_path, arguments, code) -> None:
     assert f"the database {missing} does not exist yet" in result.stderr
     assert "exist yet" not in result.stdout
     assert list(tmp_path.iterdir()) == []
+
+
+READING = (
+    ["list-runs"],
+    ["run-stats"],
+    ["show-run", "latest"],
+    ["list-evaluations"],
+    ["show-evaluation", "latest"],
+    ["compare", "a", "b"],
+    ["set-baseline", "a", "latest"],
+)
+
+
+@pytest.mark.parametrize("arguments", READING)
+def test_reading_does_not_change_foreign_and_empty_files(tmp_path, arguments) -> None:
+    foreign, empty = tmp_path / "foreign.sqlite", tmp_path / "empty.sqlite"
+    connection = sqlite3.connect(foreign)
+    connection.execute("CREATE TABLE notes (id)")
+    connection.close()
+    empty.touch()
+    before = foreign.read_bytes()
+    result = invoke(foreign, *arguments)
+    assert result.exit_code == (2 if arguments[0] == "compare" else 1)
+    assert f"{foreign} is a database of another program" in result.stderr
+    assert foreign.read_bytes() == before
+    assert "Traceback" not in invoke(empty, *arguments).output
+    assert empty.read_bytes() == b""
+
+
+def test_options_of_a_url_are_not_shown(tmp_path) -> None:
+    (tmp_path / "text").write_text("no database" * 200)
+    url = f"sqlite:///{(tmp_path / 'text').as_posix()}?timeout=1&key=secret"
+    result = invoke(url, "list-runs")
+    assert result.exit_code == 1
+    assert "secret" not in result.stderr
