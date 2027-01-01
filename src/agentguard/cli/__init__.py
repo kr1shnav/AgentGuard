@@ -24,6 +24,7 @@ from agentguard.cli._common import (
     database_url,
     echo,
     echo_json,
+    echo_lines,
     examples,
     fail,
     is_terminal,
@@ -62,6 +63,7 @@ RUNS, TESTING, SETUP = "Runs", "Testing and evaluation", "Setup"
 app = typer.Typer(
     help="Record, inspect, and test the runs of AI agents.",
     no_args_is_help=True,
+    pretty_exceptions_show_locals=False,  # They can hold prompts and answers.
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 console = Console()
@@ -225,8 +227,12 @@ def _print_table(runs: Iterable[AgentRun]) -> None:
             format_seconds(trace.run_duration.seconds) if trace.run_duration else "-",
         )
     with closed_output():
-        # A file has no width to respect.
-        (console if is_terminal() else Console(width=200)).print(table)
+        _table_console().print(table)
+
+
+def _table_console() -> Console:
+    # A file has no width to respect.
+    return console if is_terminal() else Console(width=200)
 
 
 def _run_line(run: AgentRun) -> str:
@@ -248,7 +254,9 @@ def show_run(ctx: typer.Context, run_id: _RunId, as_json: JsonOption = False) ->
             found = [item.model_dump(mode="json") for item in evaluations]
             echo_json({**run.model_dump(mode="json"), "evaluations": found})
             return
-        table = Table("Field", "Value", title="Agent run")
+        table = Table(title="Agent run")
+        table.add_column("Field", no_wrap=True, overflow="crop")
+        table.add_column("Value", overflow="fold")
         table.add_row("ID", str(run.id))
         table.add_row("Agent", Text(printable(run.agent_name)))
         table.add_row("Status", str(run.status))
@@ -256,7 +264,7 @@ def show_run(ctx: typer.Context, run_id: _RunId, as_json: JsonOption = False) ->
         table.add_row("Finished", run.finished_at.isoformat() if run.finished_at else "-")
         table.add_row("Metadata", Text(printable(repr(run.metadata))))
         with closed_output():
-            console.print(table)
+            _table_console().print(table)
         for item in evaluations:
             echo(
                 f"Evaluated in {printable(item.evaluation_name)} ({item.evaluation_id}), "
@@ -275,7 +283,10 @@ def show_trace(
     ctx: typer.Context,
     run_id: _RunId,
     after: Annotated[
-        int, typer.Option(metavar="SEQUENCE", help="Continue after this sequence number.")
+        int,
+        typer.Option(
+            metavar="SEQUENCE", max=2**63 - 1, help="Continue after this sequence number."
+        ),
     ] = -1,
     limit: Annotated[
         int | None, typer.Option(min=1, help="Number of events; default in a terminal: 100.")
@@ -369,7 +380,7 @@ def inspect_run(
         max_depth=depth,
         failures_only=failures,
     )
-    echo("\n".join(lines))
+    echo_lines(lines)
 
 
 @app.command(
@@ -387,7 +398,7 @@ def metrics(
     if as_json:
         echo_json(result.model_dump(mode="json"))
     else:
-        echo("\n".join(render_metrics(result)))
+        echo_lines(render_metrics(result))
 
 
 @app.command(
@@ -451,6 +462,10 @@ def export(
 
 def _write_file(path: Path, write: Any) -> None:
     """Write a file completely or not at all."""
+    if path.exists() and not path.is_file():  # A device or a pipe cannot be replaced.
+        with path.open("w", encoding="utf-8", newline="\n") as stream:
+            write(stream)
+        return
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with open(descriptor, "w", encoding="utf-8", newline="\n") as stream:

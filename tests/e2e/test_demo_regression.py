@@ -74,7 +74,8 @@ def test_commands_find_the_regression(tmp_path: Path) -> None:
         database = str(tmp_path / "suite.sqlite")
         result = execute(tmp_path, DEMO, "-c", CLI, "--database-url", database, *arguments)
         assert result.returncode == code, result.stderr
-        assert result.stderr == ""
+        # Comparing an evaluation with itself gives a note.
+        assert result.stderr == "" or arguments == ("compare", "main", "main")
         return result.stdout
 
     def evaluate(target: str) -> dict:

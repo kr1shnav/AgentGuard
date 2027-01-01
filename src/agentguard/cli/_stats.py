@@ -12,8 +12,8 @@ from agentguard.cli import _filters
 from agentguard.cli._common import (
     JsonOption,
     database_url,
-    echo,
     echo_json,
+    echo_lines,
     fail,
     open_storage,
     printable,
@@ -78,7 +78,7 @@ def run_stats(
     if as_json:
         echo_json(_document(statistics))
     else:
-        echo("\n".join(_render(statistics, by)))
+        echo_lines(_render(statistics, by))
 
 
 def _document(statistics: RunStatistics) -> dict[str, Any]:

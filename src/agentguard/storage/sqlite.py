@@ -392,7 +392,7 @@ class SQLiteStorageBackend:
                 with self._engine.connect() as connection:
                     rows = connection.execute(select(self._runs.c.id).order_by(self._runs.c.id))
                     return tuple(UUID(row.id) for row in rows)
-            except (SQLAlchemyError, ValueError) as exc:
+            except (SQLAlchemyError, AttributeError, ValueError) as exc:
                 raise _storage_error("failed to list stored runs", exc) from exc
 
     def query_runs(self, query: RunQuery) -> RunPage:
@@ -419,7 +419,7 @@ class SQLiteStorageBackend:
                     count = connection.execute(total).scalar_one()
                     rows = connection.execute(page).mappings().all() if count > query.offset else ()
                 runs = tuple(self._run_from_row(self._readable(row)) for row in rows)
-            except (SQLAlchemyError, TypeError, ValueError) as exc:
+            except (SQLAlchemyError, AttributeError, TypeError, ValueError) as exc:
                 raise _storage_error("failed to query runs", exc) from exc
         return RunPage(runs=runs, total=count, limit=query.limit, offset=query.offset)
 

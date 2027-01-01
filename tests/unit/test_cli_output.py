@@ -1,5 +1,6 @@
 """Output of stored text, and into files, pipes, and consoles of any kind."""
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -181,3 +182,64 @@ def test_options_of_a_url_are_not_shown(tmp_path) -> None:
     result = invoke(url, "list-runs")
     assert result.exit_code == 1
     assert "secret" not in result.stderr
+
+
+def test_stored_line_breaks_do_not_forge_lines(tmp_path) -> None:
+    path = tmp_path / "db.sqlite"
+    with SQLiteStorageBackend(path) as storage:
+        run_id = add_run(storage, ("tool_completed", {"name": "t\nStatus: forged"}))
+    suite = tmp_path / "suite.json"
+    suite.write_text('{"name": "s\\nName: forged", "cases": [{"id": "a"}]}')
+    runs = tmp_path / "runs.json"
+    runs.write_text(json.dumps({"a": str(run_id)}))
+    recorded = (str(suite), "--runs", str(runs))
+    for arguments in (
+        ["inspect-run", "latest"],
+        ["metrics", "latest"],
+        ["test", *recorded],
+        ["evaluate", *recorded],
+        ["show-evaluation", "latest"],
+        ["list-evaluations"],
+        ["compare", "latest", "latest"],
+    ):
+        result = invoke(path, *arguments)
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert "forged" in result.stdout + result.stderr or arguments[0] in ("compare", "test"), (
+            result.output
+        )
+        for line in result.stdout.splitlines():
+            assert not line.startswith(("Status: forged", "Name: forged"))
+
+
+def test_show_run_keeps_long_text_on_any_console(tmp_path) -> None:
+    path = tmp_path / "db.sqlite"
+    with SQLiteStorageBackend(path) as storage:
+        run_id = add_run(storage, agent_name="n" * 300)
+    environment = {**os.environ, "PYTHONIOENCODING": "ascii", "COLUMNS": "30"}
+    output, errors = execute(path, "show-run", "latest", env=environment).communicate(timeout=60)
+    assert errors == b""
+    assert output.count(b"n" * 100) >= 2
+    assert str(run_id).encode() in output
+
+
+def test_numbers_and_tables_that_do_not_fit(database, tmp_path) -> None:
+    assert invoke(database, "show-trace", "latest", "--after", "9" * 20).exit_code == 2
+    path = tmp_path / "other.sqlite"
+    connection = sqlite3.connect(path)
+    columns = "agent_name, status, started_at, finished_at, metadata"
+    connection.execute(f"CREATE TABLE runs (id INTEGER, {columns})")
+    connection.execute("INSERT INTO runs VALUES (1, 'a', 'completed', NULL, NULL, '{}')")
+    connection.commit()
+    connection.close()
+    for options in ([], ["--json"]):
+        result = invoke(path, "list-runs", *options)
+        assert result.exit_code == 1
+        assert "Error: failed to" in result.stderr
+
+
+def test_comparison_of_an_evaluation_with_itself_is_noted(database, tmp_path) -> None:
+    suite = tmp_path / "suite.json"
+    suite.write_text('{"name": "s", "cases": [{"id": "a"}]}')
+    run_id = run_ids(database)[NAMES[0]]
+    assert invoke(database, "evaluate", str(suite), "--run", f"a={run_id}").exit_code == 0
+    assert "the same evaluation" in invoke(database, "compare", "latest", "latest").stderr

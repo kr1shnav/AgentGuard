@@ -23,8 +23,10 @@ from agentguard.cli._common import (
     database_url,
     echo,
     echo_json,
+    echo_lines,
     fail,
     load_pricing,
+    note,
     open_storage,
     parse_metadata,
     parse_run_id,
@@ -134,7 +136,7 @@ def test(
             else:
                 # Only its status is needed for the summary.
                 results.append(result.model_copy(update={"checks": ()}))
-                echo("\n".join(render_case(EvaluatedCase(result=result))))
+                echo_lines(render_case(EvaluatedCase(result=result)))
 
         with open_storage(database_url(ctx)) as storage, _errors():
             if source.is_async:
@@ -231,7 +233,7 @@ def evaluate(
 
         def report(case: EvaluatedCase) -> None:
             if not as_json:
-                echo("\n".join(render_case(case)))
+                echo_lines(render_case(case))
 
         call: dict[str, Any] = {
             "name": name,
@@ -268,7 +270,7 @@ def evaluate(
         echo_json(_evaluation_document(result.evaluation, result.cases))
     else:
         echo("")
-        echo("\n".join(render_evaluation(result.evaluation)))
+        echo_lines(render_evaluation(result.evaluation))
 
 
 def compare(
@@ -297,6 +299,8 @@ def compare(
     stored = open_storage(database_url(ctx), create_evaluation_store, 2, reading=True)
     with stored as store, _errors(2):
         old, new = find_evaluation(store, baseline), find_evaluation(store, current)
+        if old.info.id == new.info.id:
+            note("both are the same evaluation, so there is nothing to find")
         result = compare_evaluations(
             old,
             store.iter_cases(old.info.id),
@@ -309,7 +313,7 @@ def compare(
     if as_json:
         echo_json(result.model_dump(mode="json"))
     else:
-        echo("\n".join(render_comparison(result)))
+        echo_lines(render_comparison(result))
     if result.verdict is Verdict.REGRESSION:
         raise typer.Exit(code=1)
     if not result.is_conclusive:
@@ -333,9 +337,9 @@ def show_evaluation(
             echo_json(_evaluation_document(found, cases))
             return
         for case in cases:
-            echo("\n".join(render_case(case)))
+            echo_lines(render_case(case))
         echo("")
-        echo("\n".join(render_evaluation(found)))
+        echo_lines(render_evaluation(found))
 
 
 def list_evaluations(

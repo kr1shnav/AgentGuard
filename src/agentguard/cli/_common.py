@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -149,10 +149,15 @@ def printable(text: str) -> str:
     return text.encode(encoding, "replace").decode(encoding)
 
 
-def echo(text: str) -> None:
-    """Print stored text without interpreting markup, styles, or control characters."""
+def echo(line: str) -> None:
+    """Print one line without interpreting markup, styles, or control characters."""
+    echo_lines((line,))
+
+
+def echo_lines(lines: Iterable[str]) -> None:
+    """Print lines. A line break inside one is replaced, as stored text could forge a line."""
     with closed_output():
-        typer.echo("\n".join(printable(line) for line in text.split("\n")))
+        typer.echo("\n".join(map(printable, lines)))
 
 
 def echo_json(document: Any) -> None:
