@@ -1,0 +1,6 @@
+{
+  "evaluators": [
+    {"type": "tool_selection"},
+    {"type": "efficiency", "max_model_calls": 4}
+  ]
+}
