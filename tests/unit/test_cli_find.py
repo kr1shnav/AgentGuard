@@ -69,11 +69,22 @@ def test_short_evaluation_ids(database) -> None:
         assert name("latest") == "new"
         # A baseline keeps its name, even if it looks like the start of an ID.
         store.set_baseline(str(new)[:8], old)
+        assert name(str(new)[:8]) == "old"
+        # But latest does not change its meaning, which could hide a regression.
         store.set_baseline("latest", old)
-        assert name(str(new)[:8]) == name("latest") == "old"
+        assert name("latest") == "new"
+    assert "choose another" in invoke(database, "set-baseline", "latest", str(old), code=2).stderr
     for text in ("ffffffff", "nothing"):
-        assert "there is no baseline" in invoke(database, "show-evaluation", text, code=2).stderr
+        assert (
+            "no evaluation or baseline" in invoke(database, "show-evaluation", text, code=2).stderr
+        )
     invoke(database, "compare", str(old)[:12], str(new)[:12])
+
+
+def test_latest_without_any_evaluation(tmp_path) -> None:
+    SQLiteEvaluationStore(tmp_path / "x.sqlite").close()
+    result = invoke(tmp_path / "x.sqlite", "show-evaluation", "latest", code=2)
+    assert "no evaluation yet" in result.stderr
 
 
 def test_show_run_names_its_evaluations(database) -> None:

@@ -29,7 +29,7 @@ from agentguard.cli._common import (
     parse_metadata,
     parse_run_id,
 )
-from agentguard.cli._find import EVALUATION_HELP, find_evaluation
+from agentguard.cli._find import EVALUATION_HELP, LATEST, find_evaluation
 from agentguard.cli._render_evaluation import (
     render_case,
     render_comparison,
@@ -74,7 +74,9 @@ _Target = Annotated[
 ]
 _Run = Annotated[
     list[str] | None,
-    typer.Option("--run", metavar="CASE=RUN_ID", help="Use a recorded run; repeatable."),
+    typer.Option(
+        "--run", metavar="CASE=RUN_ID", help="Use a recorded run, by its full ID; repeatable."
+    ),
 ]
 _Runs = Annotated[
     Path | None,
@@ -376,6 +378,8 @@ def set_baseline(
     evaluation: Annotated[str, typer.Argument(help=EVALUATION_HELP)],
 ) -> None:
     """Give a complete evaluation a baseline name, replacing its previous evaluation."""
+    if name == LATEST:
+        fail(f"{LATEST} always means the last evaluation; choose another name", code=2)
     with open_storage(database_url(ctx), create_evaluation_store, reading=True) as store, _errors():
         found = find_evaluation(store, evaluation)
         try:

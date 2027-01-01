@@ -45,23 +45,23 @@ def find_run_id(storage: StorageBackend, text: str) -> UUID:
 
 
 def find_evaluation(store: EvaluationStore, text: str) -> Evaluation:
-    """Return an evaluation. The name of a baseline takes precedence.
+    """Return an evaluation, or end the command.
 
-    Raises:
-        StorageNotFoundError: If there is none.
+    The name of a baseline takes precedence over the beginning of an ID, but not
+    over ``latest``: a comparison with an old evaluation could hide a regression.
     """
+    if text == LATEST:
+        evaluations = store.list(limit=1)
+        return evaluations[0] if evaluations else fail("there is no evaluation yet", code=2)
     try:
         return store.resolve(text)
     except StorageNotFoundError:
         prefix = text.lower()
-        if text == LATEST and (evaluations := store.list(limit=1)):
-            return evaluations[0]
-        if not _PREFIX.fullmatch(prefix):
-            raise
-        found = _only_match(prefix, _evaluation_ids(store), "evaluations")
-        if found is None:
-            raise
-        return store.get(found)
+        if _PREFIX.fullmatch(prefix):
+            found = _only_match(prefix, _evaluation_ids(store), "evaluations")
+            if found is not None:
+                return store.get(found)
+        fail(f"there is no evaluation or baseline {text!r}", code=2)
 
 
 def find_evaluations_of_run(database_url: str | None, run_id: UUID) -> tuple[CaseReference, ...]:
