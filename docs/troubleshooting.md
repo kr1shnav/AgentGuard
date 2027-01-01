@@ -41,15 +41,15 @@ No persisted runs found.
 
 The command looks at another database than your agent. `doctor` shows the path and where it comes from: `--database-url`, `AGENTGUARD_DATABASE_URL`, or the default. A relative path depends on the current directory, so use an absolute one if you change directories.
 
-`there is no run yet` and `run not found` can have the same cause.
+`there is no run yet` and `run not found` can have the same cause. So can missing runs of the demo: they are in `agentguard-demo/demo.sqlite`, not in the default database. See [its results](demo.md#look-at-the-results).
 
 ### An evaluation is not found
 
 `there is no evaluation or baseline 'NAME'`, or `there is no evaluation yet`: `agentguard list-evaluations` shows what exists. The command may look at another database, as above.
 
-### `belongs to another program`
+### `is a database of another program`
 
-The SQLite file has no tables of AgentGuard. Choose another path. Commands that only read do not change the file, but `test` and `evaluate` would add tables to it.
+`doctor` says `belongs to another program`. The SQLite file has no tables of AgentGuard. Choose another path. Commands that only read do not change the file, but `test` and `evaluate` would add tables to it.
 
 ### `failed to open the database`
 
@@ -122,4 +122,12 @@ An evaluation shows `Estimated agent cost: unknown` if `evaluate` had no `--pric
 
 ### `has other files; choose another directory with --output`
 
-The demo replaces only files of its own. Give it a new or empty directory: `python run_demo.py --output DIRECTORY`.
+The demo writes only to a new or empty directory, or to that of an earlier demo. Choose one: `agentguard demo --output DIRECTORY`. `--reset` does not help, because it deletes only files of the demo.
+
+### The demo refuses `--database-url`
+
+It never writes to your database. Use `agentguard demo --output DIRECTORY` to choose where its own database is.
+
+### The demo shows more runs each time
+
+It adds to the database of the last demo. `agentguard demo --reset` starts again. This also deletes what you recorded in that database.
