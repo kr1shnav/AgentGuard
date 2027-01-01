@@ -55,15 +55,15 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'dashboard'", specifier = ">=0.115,<1.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27,<1.0" },
     { name = "langchain-core", marker = "extra == 'langchain'", specifier = ">=1.7.5,<2.0" },
-    { name = "langgraph", marker = "extra == 'langgraph'", specifier = ">=0.2,<1.0" },
+    { name = "langgraph", marker = "extra == 'langgraph'", specifier = "==0.6.11" },
     { name = "openai-agents", marker = "extra == 'openai-agents'", specifier = ">=0.28,<0.31" },
-    { name = "pydantic", specifier = ">=2.9,<3.0" },
+    { name = "pydantic", specifier = ">=2.10,<3.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3,<9.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0,<7.0" },
     { name = "rich", specifier = ">=13.9,<14.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8,<1.0" },
     { name = "sqlalchemy", specifier = ">=2.0,<3.0" },
-    { name = "typer", specifier = ">=0.12,<1.0" },
+    { name = "typer", specifier = ">=0.16,<1.0" },
     { name = "uvicorn", marker = "extra == 'dashboard'", specifier = ">=0.30,<1.0" },
 ]
 provides-extras = ["dashboard", "dev", "langchain", "langgraph", "openai-agents"]
