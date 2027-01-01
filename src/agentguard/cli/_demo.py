@@ -47,6 +47,9 @@ def demo(
             metavar="DIRECTORY", help="New or empty directory, or that of an earlier demo."
         ),
     ] = Path("agentguard-demo"),
+    reset: Annotated[
+        bool, typer.Option("--reset", help="Delete the files of an earlier demo first.")
+    ] = False,
 ) -> None:
     """Record and evaluate a small agent, and show what AgentGuard finds out.
 
@@ -54,7 +57,7 @@ def demo(
     errors, and traces are real. A failed run and a regression are part of the demo.
 
     The demo has a database of its own in the output directory. Another run of the
-    demo adds to it.
+    demo adds to it, unless you ask for a new one with --reset.
     """
     if database_url(ctx) is not None:
         fail("the demo uses its own database, not --database-url; see --output", code=2)
@@ -64,6 +67,8 @@ def demo(
     output = output.expanduser().absolute()
     with _write_errors(output):
         _prepare(output)
+        if reset:
+            _reset(output)
         with _modules(source) as script:
             problems = _run(script, source, output)
     for problem in problems:
@@ -117,6 +122,16 @@ def _prepare(output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     if not marker.exists():
         marker.write_text("This directory belongs to the AgentGuard demo.\n", encoding="utf-8")
+
+
+def _reset(output: Path) -> None:
+    """Delete what the demo made. The marker stays, in case that something cannot be deleted."""
+    # SQLite can leave the last three behind if the demo is interrupted.
+    for name in (DATABASE, EXPORT, *(DATABASE + end for end in ("-journal", "-wal", "-shm"))):
+        try:
+            (output / name).unlink(missing_ok=True)
+        except PermissionError:
+            fail(f"cannot delete {output / name}; is another program using it?")
 
 
 def _run(script: Any, source: Path, output: Path) -> list[str]:

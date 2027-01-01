@@ -185,7 +185,7 @@ def test_suggested_commands_work(demo, monkeypatch) -> None:
         assert invoke(*words, code=int(words[2] == "compare")).stdout
 
 
-@pytest.mark.parametrize("options", [()])
+@pytest.mark.parametrize("options", [(), ("--reset",)])
 def test_refuses_the_database_of_a_user(tmp_path, options) -> None:
     output = tmp_path / "mine"
     # The name is one that the demo uses, but the demo did not create this file.
@@ -197,7 +197,7 @@ def test_refuses_the_database_of_a_user(tmp_path, options) -> None:
     assert files(tmp_path) == before
 
 
-@pytest.mark.parametrize("options", [()])
+@pytest.mark.parametrize("options", [(), ("--reset",)])
 def test_refuses_a_file_as_output(tmp_path, options) -> None:
     before = user_database(tmp_path / "demo.sqlite")
     result = invoke("demo", "--output", tmp_path / "demo.sqlite", *options, code=2)
@@ -216,7 +216,7 @@ def test_refuses_a_foreign_default_directory(tmp_path, monkeypatch) -> None:
 def test_refuses_the_global_database_option(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     before = user_database(tmp_path / "mine.sqlite")
-    for options in ((), ("--output", "other")):
+    for options in ((), ("--reset",), ("--output", "other")):
         result = invoke("--database-url", "mine.sqlite", "demo", *options, code=2)
         assert "--database-url" in result.stderr
     assert files(tmp_path) == {"mine.sqlite": before}
@@ -231,6 +231,30 @@ def test_repeated_run_adds(copy) -> None:
     assert len(both) == 2 * len(first) == 18
     assert {run.id for run in first} < {run.id for run in both}
     assert set(files(copy)) == OWN | {"notes.txt"}
+
+
+def test_reset_starts_again_and_deletes_only_its_own_files(copy) -> None:
+    first = stored_runs(copy)
+    (copy / "notes.txt").write_text("mine", encoding="utf-8")
+    (copy / "demo.sqlite").write_bytes(b"damaged" * 100)
+    invoke("demo", "--output", copy, "--reset")
+    last = stored_runs(copy)
+    assert len(last) == len(first)
+    assert not {run.id for run in first} & {run.id for run in last}
+    assert len(evaluations(copy)) == 2
+    assert set(files(copy)) == OWN | {"notes.txt"}
+    assert (copy / "notes.txt").read_text(encoding="utf-8") == "mine"
+
+
+def test_reset_reports_files_in_use(copy, monkeypatch) -> None:
+    before = files(copy)
+
+    def refuse(path, missing_ok=False):
+        raise PermissionError(13, "in use", str(path))
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    assert "another program" in invoke("demo", "--output", copy, "--reset", code=1).stderr
+    assert files(copy) == before
 
 
 def test_suggestions_fit_uv(copy, monkeypatch) -> None:
