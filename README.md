@@ -8,12 +8,12 @@ You need Python 3.11 or later and [uv](https://docs.astral.sh/uv/), but no API k
 
 ```shell
 uv sync
-uv run python examples/demo/run_demo.py
+uv run agentguard demo
 ```
 
-The [demo](examples/demo/README.md) records a small agent that succeeds, recovers from an error, and fails. Its model is scripted; the tools, errors, and traces are real. It ends with commands that inspect and test what it recorded.
+The [demo](docs/demo.md) records a small agent that succeeds, recovers from an error, and fails. Then it evaluates a second version of the agent and finds what became worse. The model is scripted; the tools, errors, and traces are real. The results are in `agentguard-demo`, and the demo ends with commands to look at them.
 
-The [quickstart](docs/quickstart.md) continues from here in about five minutes: inspect the failure, test the agent, and find a regression. It also has notes for pip and PowerShell. If something does not work, run `uv run agentguard doctor` and see [troubleshooting](docs/troubleshooting.md).
+The [quickstart](docs/quickstart.md) takes about five minutes: run the demo, inspect the failure, test the agent, and find the regression yourself. It also has notes for pip and PowerShell. If something does not work, run `uv run agentguard doctor` and see [troubleshooting](docs/troubleshooting.md).
 
 ## Status
 
@@ -28,7 +28,7 @@ AgentGuard is in early development. Available now:
 - [Evaluators](docs/evaluators.md) that score an execution, and model judges with a model that you supply
 - [Datasets](docs/datasets.md) with aggregated results, and [comparison](docs/regression-testing.md) with a stored baseline
 - A [CLI](docs/cli.md) for all of these, with JSON output and exit codes for scripts, and `doctor` to check an installation
-- A [demo](examples/demo/README.md) that runs without credentials
+- A [demo](docs/demo.md) in one command, without credentials or a network
 - Optional LangChain, LangGraph, and OpenAI Agents SDK integrations
 
 Limits that stop a running agent are planned and not implemented yet. The dashboard is postponed; the extra `dashboard` only reserves packages for it.
@@ -63,7 +63,7 @@ uv run agentguard export RUN_ID --output trace.json
 
 `RUN_ID` is an ID, its first characters, or `latest`. `inspect-run` shows the spans and failures of a run, and `show-trace` its stored events. An export contains prompts, answers, and tool data unless you add `--no-content`.
 
-The CLI reads `~/.agentguard/agentguard.sqlite` by default. Set `AGENTGUARD_DATABASE_URL`, or pass `--database-url PATH` before the command, to use another database. The [CLI reference](docs/cli.md) has all commands, options, and exit codes.
+The CLI reads `~/.agentguard/agentguard.sqlite` by default. Set `AGENTGUARD_DATABASE_URL`, or pass `--database-url PATH` before the command, to use another database, such as `agentguard-demo/demo.sqlite` of the demo. The [CLI reference](docs/cli.md) has all commands, options, and exit codes.
 
 ## Testing and evaluating agents
 
