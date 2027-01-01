@@ -6,7 +6,7 @@ A small agent answers questions about an invented observatory. AgentGuard record
 python examples/demo/run_demo.py
 ```
 
-With uv, put `uv run` in front of this and the other commands. The demo runs three scenarios and ends with commands that you can copy:
+For a guided tour with the expected output, see the [quickstart](../../docs/quickstart.md). With uv, put `uv run` in front of this and the other commands. The demo runs three scenarios and ends with commands that you can copy:
 
 | Scenario | What happens |
 | --- | --- |
@@ -29,6 +29,7 @@ With uv, put `uv run` in front of this and the other commands. The demo runs thr
 | `research_assistant.py` | Tools, scripted model, agent loop, and the targets `run` and `run_v2` |
 | `recording.py` | Records an agent loop with AgentGuard. Start here to integrate your own |
 | `run_demo.py` | Runs the scenarios and shows the recorded figures |
+| `check_regression.py` | Compares two versions of the agent, for example in CI |
 | `documents` | The texts that the tools search and read |
 | `suite.json` | Test cases, one of which expects a failed run |
 | `evaluators.json`, `pricing.json` | Scores and prices for `agentguard evaluate` |
@@ -47,4 +48,23 @@ agentguard --database-url demo.sqlite test suite.json --target research_assistan
 agentguard --database-url demo.sqlite evaluate suite.json --target research_assistant:run --evaluators evaluators.json --pricing pricing.json
 ```
 
-They create `demo.sqlite` in this directory. To add the results to those of the demo, use the path that `run_demo.py` prints.
+## Finding a regression
+
+To see what became worse, evaluate both versions and compare them:
+
+```shell
+agentguard --database-url demo.sqlite set-baseline main latest
+agentguard --database-url demo.sqlite evaluate suite.json --target research_assistant:run_v2 --evaluators evaluators.json --pricing pricing.json
+agentguard --database-url demo.sqlite compare main latest  # exits with 1
+```
+
+The commands create `demo.sqlite` in this directory. To add the results to those of the demo, use the path that `run_demo.py` prints.
+
+In CI, one script can do the same through the Python interface, without a database that you keep between builds:
+
+```shell
+python examples/demo/check_regression.py                  # exits with 1, because run_v2 is worse
+python examples/demo/check_regression.py --candidate run  # exits with 0
+```
+
+Run it in the directory of the repository. It writes `regression.sqlite` and the report `regression.json`, which has the fields of `compare --json`, to `agentguard-regression` or the directory given with `--output`. Its exit codes are those of [`compare`](../../docs/cli.md#exit-codes). To use it in your project, replace the targets and the three JSON files.
