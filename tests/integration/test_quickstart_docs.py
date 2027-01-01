@@ -54,7 +54,7 @@ def assert_shown(expected, actual, where):
     assert skip or not remaining, f"{where}: lines at the end are missing in the guide: {remaining}"
 
 
-def execute(directory, home, line):
+def execute(directory, home, line, code=None):
     arguments = shlex.split(line, comments=True)
     assert arguments[:2] in (["uv", "run"],), line
     program = {"python": [], "agentguard": ["-m", "agentguard"]}[arguments[2]]
@@ -79,8 +79,10 @@ def execute(directory, home, line):
         timeout=60,
         check=False,
     )
-    code = re.search(r"# exits with (\d)$", line)
-    assert result.returncode == (int(code[1]) if code else 0), f"{line}: {result.stderr}"
+    if code is None:
+        found = re.search(r"# exits with (\d)$", line)
+        code = int(found[1]) if found else 0
+    assert result.returncode == code, f"{line}: {result.stderr}"
     return result.stdout
 
 
@@ -102,6 +104,24 @@ def test_quickstart_prints_the_documented_output(tmp_path) -> None:
         elif expected:
             assert_shown(expected, outputs[-1], lines[-1])
     assert commands >= 9
+    assert not list(home.iterdir()), "the default database was used"
+
+
+def test_demo_guide_is_right(tmp_path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    text = read("demo.md")
+    ((command, _),) = SHELL.findall(text)
+    (expected,) = re.findall(r"^```text\n(.*?)^```$", text, re.M | re.S)
+    output = execute(tmp_path, home, f"uv run {command}")
+    assert_shown(expected, output, command)
+    run_id = re.search(r"failed, .*\n +Run ID: +(\S+)", output)[1]
+
+    rows = re.findall(r"^\| .+ \| `(agentguard .+?)`(.*) \|$", text, re.M)
+    assert len(rows) == 8
+    for line, rest in rows:
+        code = int("exits with 1" in rest)
+        assert execute(tmp_path, home, f"uv run {line}".replace("RUN_ID", run_id), code)
     assert not list(home.iterdir()), "the default database was used"
 
 
@@ -153,7 +173,7 @@ def test_reference_has_nothing_that_does_not_exist() -> None:
     known = names(main.params) | {"--help"}
     for command in COMMANDS.values():
         known |= names(command.params)
-    for guide in ("cli.md", "quickstart.md", "troubleshooting.md"):
+    for guide in ("cli.md", "demo.md", "quickstart.md", "troubleshooting.md"):
         commands = re.findall(r"^.*agentguard .*$|`-[^`]+`", read(guide), re.M)
         used = {name for text in commands for name in re.findall(r"(?<![\w-])--[a-z][\w-]*", text)}
         assert used <= known | {"--extra", "--output"}, guide
@@ -163,11 +183,11 @@ def test_reference_has_nothing_that_does_not_exist() -> None:
 
 def test_guides_are_linked() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    for guide in ("quickstart.md", "cli.md", "troubleshooting.md"):
+    for guide in ("quickstart.md", "demo.md", "cli.md", "troubleshooting.md"):
         assert f"(docs/{guide})" in readme
 
 
-@pytest.mark.parametrize("name", ["CONTRIBUTING.md", "examples/demo/README.md"])
+@pytest.mark.parametrize("name", ["CONTRIBUTING.md", "docs/demo.md", "examples/demo/README.md"])
 def test_links_of_other_documents_exist(name) -> None:
     path = ROOT / name
     for target in re.findall(r"\]\(([^)\s]+)\)", path.read_text(encoding="utf-8")):

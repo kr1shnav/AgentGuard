@@ -247,7 +247,7 @@ agentguard show-evaluation main
 
 ### `demo`
 
-Records a scripted agent, evaluates it and a worse version, and compares them. It needs no API key and no network. The [demo guide](../examples/demo/README.md) describes what it shows.
+Records a scripted agent, evaluates it and a worse version, and compares them. It needs no API key and no network. The [demo guide](demo.md) describes what it shows.
 
 ```shell
 agentguard demo

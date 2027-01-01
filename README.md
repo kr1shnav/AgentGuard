@@ -103,7 +103,8 @@ Delivery is not exactly-once: events that are still waiting are lost if the proc
 
 ## Documentation
 
-- [Quickstart](docs/quickstart.md), and the [demo](examples/demo/README.md)
+- [Quickstart](docs/quickstart.md)
+- [Demo](docs/demo.md), and its [source](examples/demo/README.md)
 - [CLI reference](docs/cli.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Traces, spans, and failures](docs/tracing.md)
