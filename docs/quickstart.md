@@ -1,6 +1,6 @@
 # Quickstart
 
-In about five minutes you record an agent, look at a failure, test the agent, and find a regression. The agent is the [demo](../examples/demo/README.md): its model is scripted, so you need no API key and pay nothing.
+In about five minutes you run a demo, look at a failure, test the agent, and find a regression. The agent is that of the [demo](demo.md): its model is scripted, so you need no API key and pay nothing.
 
 You need Python 3.11 or later, a clone of this repository, and [uv](https://docs.astral.sh/uv/) or pip.
 
@@ -21,19 +21,47 @@ With pip, create and activate a virtual environment, and leave out `uv run` ever
 | POSIX | `python -m venv .venv`, `source .venv/bin/activate`, `python -m pip install -e .` |
 | PowerShell | `python -m venv .venv`, `.venv\Scripts\Activate.ps1`, `python -m pip install -e .` |
 
-## Choose the database
+## Run the demo
 
-The remaining steps run in the directory of the demo. An environment variable tells all commands which database to use. In a POSIX shell:
+All remaining steps run in the directory with the source of the demo:
 
 ```bash
 cd examples/demo
+```
+
+```shell
+uv run agentguard demo
+```
+
+```text
+...
+3. Intentional failure: the weather station never answers
+   Question: How strong is the wind on the summit right now?
+   Error:    TimeoutError [timeout]: station 'summit' did not answer within 0.05 s
+   Tools:    read_weather_station (failed)
+...
+4. Evaluation: the agent and a new version of it, with the same test cases
+   Current:  3 of 3 cases passed
+   New:      1 of 3 cases passed
+   Result:   regression
+...
+```
+
+`...` stands for lines that are left out here. Your times and IDs will differ.
+
+The demo recorded three scenarios, evaluated two versions of the agent, and compared them. You now look at the results, and then do the same by hand. Starting the demo again adds to its database; `--reset` starts with a new one and deletes the results of the next steps.
+
+## Choose the database
+
+An environment variable tells all commands to use the database of the demo. In a POSIX shell:
+
+```bash
 export AGENTGUARD_DATABASE_URL=agentguard-demo/demo.sqlite
 ```
 
 In PowerShell:
 
 ```powershell
-cd examples/demo
 $env:AGENTGUARD_DATABASE_URL = "agentguard-demo/demo.sqlite"
 ```
 
@@ -51,39 +79,14 @@ INFO integration:langchain: not installed (optional)
 No problems found.
 ```
 
-The database does not exist yet, which is fine. The integrations are optional, and the demo does not need them.
-
-## Record runs
-
-```shell
-uv run python run_demo.py
-```
-
-```text
-...
-1. Success
-   Question: How wide is the main mirror of the telescope?
-   Answer:   Its main mirror is 2.4 metres wide and weighs 1.1 tonnes. (source: telescope)
-   Tools:    search_documents > read_document
-   Run:      completed, 94 ms, model calls: 3, tokens: 165, cost: 0.000273 USD
-...
-3. Intentional failure: the weather station never answers
-   Question: How strong is the wind on the summit right now?
-   Error:    TimeoutError [timeout]: station 'summit' did not answer within 0.05 s
-   Tools:    read_weather_station (failed)
-...
-```
-
-`...` stands for lines that are left out here. Your times and IDs will differ.
-
-Starting the demo again replaces its database, and with it the results of the next steps.
+The integrations are optional, and the demo does not need them.
 
 ## Inspect a failure
 
-List the recorded runs, newest first:
+List the last three runs, newest first. There are more than the three scenarios, because each evaluation runs the agent once for each test case:
 
 ```shell
-uv run agentguard list-runs --table
+uv run agentguard list-runs --table --limit 3
 ```
 
 ```text
@@ -91,7 +94,7 @@ uv run agentguard list-runs --table
 | 0149f1cd | 2026-12-31 20:00:18 | research-assistant | -         | failed    | 107.1 ms |
 | cf766ba4 | 2026-12-31 20:00:18 | research-assistant | -         | completed | 130.3 ms |
 | 95237dc4 | 2026-12-31 20:00:18 | research-assistant | -         | completed | 93.5 ms  |
-Runs 1-3 of 3
+Runs 1-3 of 9
 ```
 
 A command accepts the short ID from the table, or `latest`. Here the latest run is the failed one:
@@ -134,7 +137,7 @@ PASSED live-wind (0.109 s)
 
 ## Find a regression
 
-Evaluate the agent and store the result. Then give the result the name `main`:
+The demo did these steps for you; now do them yourself. Evaluate the agent and store the result. Then give the result the name `main`:
 
 ```shell
 uv run agentguard evaluate suite.json --target research_assistant:run --evaluators evaluators.json --pricing pricing.json
