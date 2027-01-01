@@ -7,10 +7,11 @@ import json
 import os
 import sqlite3
 import sys
+import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, NoReturn, TextIO
 from uuid import UUID
 
 import typer
@@ -181,6 +182,22 @@ def closed_output() -> Iterator[None]:
         with open(os.devnull, "wb") as nowhere:
             os.dup2(nowhere.fileno(), sys.stdout.fileno())
         raise BrokenPipeError(errno.EPIPE, "the output was closed") from exc
+
+
+def write_file(path: Path, write: Callable[[TextIO], Any]) -> None:
+    """Write a file completely or not at all."""
+    if path.exists() and not path.is_file():  # A device or a pipe cannot be replaced.
+        with path.open("w", encoding="utf-8", newline="\n") as stream:
+            write(stream)
+        return
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with open(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            write(stream)
+        os.replace(name, path)
+    except BaseException:
+        os.unlink(name)
+        raise
 
 
 def parse_metadata(

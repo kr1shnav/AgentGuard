@@ -1,8 +1,6 @@
 """Command-line interface for AgentGuard."""
 
-import os
 import sys
-import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from itertools import islice
@@ -32,6 +30,7 @@ from agentguard.cli._common import (
     open_storage,
     printable,
     shown_items,
+    write_file,
 )
 from agentguard.cli._doctor import doctor
 from agentguard.cli._evaluation import COMMANDS, EXAMPLES
@@ -454,26 +453,10 @@ def export(
         if output.is_dir():
             fail(f"{output} is a directory; name a file", code=2)
         try:
-            _write_file(output, write)
+            write_file(output, write)
         except OSError as exc:
             fail(f"cannot write {output}: {exc.strerror}")
     typer.echo(f"Exported run {parsed_id}.", err=True)
-
-
-def _write_file(path: Path, write: Any) -> None:
-    """Write a file completely or not at all."""
-    if path.exists() and not path.is_file():  # A device or a pipe cannot be replaced.
-        with path.open("w", encoding="utf-8", newline="\n") as stream:
-            write(stream)
-        return
-    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with open(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-            write(stream)
-        os.replace(name, path)
-    except BaseException:
-        os.unlink(name)
-        raise
 
 
 app.command(
