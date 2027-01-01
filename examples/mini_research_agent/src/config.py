@@ -34,7 +34,7 @@ class Settings:
 
 
 def load_settings(
-    env_file: Path = ENV_FILE, environment: Mapping[str, str] | None = None
+    env_file: Path | None = None, environment: Mapping[str, str] | None = None
 ) -> Settings:
     """Read the settings. A variable of the environment wins over the file.
 
@@ -44,6 +44,7 @@ def load_settings(
     Raises:
         ConfigurationError: If there is no API key.
     """
+    env_file = ENV_FILE if env_file is None else env_file
     environment = os.environ if environment is None else environment
     file = dotenv_values(env_file)
 

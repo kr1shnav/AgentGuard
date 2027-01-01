@@ -70,6 +70,19 @@ class StubGemini:
     def call(self, name: str, **arguments) -> None:
         self.reply({"functionCall": {"name": name, "args": arguments}})
 
+    def answer_all_cases(self) -> None:
+        """Script answers that pass every case of the evaluation dataset."""
+        self.call("search_knowledge_base", query="Voyager 1 heliopause")
+        self.say("Voyager 1 crossed it on August 25, 2012 [space-001].")
+        self.call("read_document", document_id="astro-001")
+        self.say("The mirror has 18 segments and the sunshield five layers [astro-001].")
+        self.call("calculator", expression="1234 * 5678 + 91011")
+        self.say("The result is 7,097,663.")
+        self.call("search_knowledge_base", query="football World Cup 1998")
+        self.say("I could not find this in the knowledge base.")
+        self.call("read_document", document_id="astro-999")
+        self.say("There is no document astro-999.")
+
     def fail(self, code: int, status: str, message: str) -> None:
         error = {"code": code, "status": status, "message": message}
         self._replies.append((code, {"error": error}))

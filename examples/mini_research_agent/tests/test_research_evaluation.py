@@ -22,19 +22,6 @@ from agentguard.storage import create_storage_backend
 SETTINGS = Settings(SecretStr("test-key"))
 
 
-def script_good_answers(gemini) -> None:
-    gemini.call("search_knowledge_base", query="Voyager 1 heliopause")
-    gemini.say("Voyager 1 crossed it on August 25, 2012 [space-001].")
-    gemini.call("read_document", document_id="astro-001")
-    gemini.say("The mirror has 18 segments and the sunshield five layers [astro-001].")
-    gemini.call("calculator", expression="1234 * 5678 + 91011")
-    gemini.say("The result is 7,097,663.")
-    gemini.call("search_knowledge_base", query="football World Cup 1998")
-    gemini.say("I could not find this in the knowledge base.")
-    gemini.call("read_document", document_id="astro-999")
-    gemini.say("There is no document astro-999.")
-
-
 @pytest.fixture
 def run(tmp_path):
     config = StorageConfig(tmp_path / "runs.sqlite")
@@ -57,7 +44,7 @@ def test_dataset_and_evaluators_load() -> None:
 
 
 def test_good_answers_pass_and_the_worse_agent_is_a_regression(gemini, run) -> None:
-    script_good_answers(gemini)
+    gemini.answer_all_cases()
     prices = PricingTable.from_file(DATA / "pricing.json")
     good = run(BASELINE, pricing=prices)
     assert [case.status for case in good.cases] == ["passed"] * 5, good.cases
@@ -86,14 +73,14 @@ def test_good_answers_pass_and_the_worse_agent_is_a_regression(gemini, run) -> N
 
 
 def test_same_answers_are_no_regression(gemini, run) -> None:
-    script_good_answers(gemini)
-    script_good_answers(gemini)
+    gemini.answer_all_cases()
+    gemini.answer_all_cases()
     comparison = compare(run(BASELINE), run(BASELINE))
     assert not comparison.has_regressions
 
 
 def test_cost_is_unknown_without_prices(gemini, run) -> None:
-    script_good_answers(gemini)
+    gemini.answer_all_cases()
     assert run(BASELINE).evaluation.summary.estimated_cost.total is None
 
 
