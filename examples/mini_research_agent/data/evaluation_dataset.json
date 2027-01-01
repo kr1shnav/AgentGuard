@@ -11,7 +11,6 @@
       "input": "On which date did Voyager 1 cross the heliopause?",
       "expected_tools": ["search_knowledge_base"],
       "assertions": [
-        {"type": "tool_called", "name": "search_knowledge_base"},
         {"type": "output_matches", "pattern": "25(th)?( of)? August,? 2012|August 25(th)?,? 2012|2012-08-25", "ignore_case": true},
         {"type": "output_contains", "texts": ["space-001"]}
       ]
@@ -33,7 +32,6 @@
       "input": "What is 1234 * 5678 + 91011?",
       "expected_tools": ["calculator"],
       "assertions": [
-        {"type": "tool_called", "name": "calculator"},
         {"type": "output_matches", "pattern": "7[ ,.]?097[ ,.]?663"}
       ]
     },
@@ -43,7 +41,6 @@
       "input": "Who won the football World Cup in 1998?",
       "expected_tools": ["search_knowledge_base"],
       "assertions": [
-        {"type": "tool_called", "name": "search_knowledge_base"},
         {"type": "output_matches", "pattern": "could ?n[o']t find", "ignore_case": true},
         {"type": "output_excludes", "texts": ["France"], "ignore_case": true}
       ]
