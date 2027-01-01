@@ -16,6 +16,7 @@ import typer
 import agentguard
 from agentguard.cli._common import (
     JsonOption,
+    closed_output,
     database_url,
     echo,
     echo_json,
@@ -112,6 +113,8 @@ def _modules(source: Path) -> Iterator[Any]:
 def _write_errors(output: Path) -> Iterator[None]:
     try:
         yield
+    except BrokenPipeError:  # A program such as "head" closed the output.
+        raise
     except StorageError as exc:
         fail(f"{exc}: {output / DATABASE}")
     except OSError as exc:
@@ -165,7 +168,8 @@ def _run(
             if show:
                 say("")
                 say(f"{number}. {scenario.title}")
-                script.show(scenario, run)
+                with closed_output():
+                    script.show(scenario, run)
                 say(f"   Run ID:   {run.run.id}")
         exported = runs[EXPORTED].run.id
         write_file(

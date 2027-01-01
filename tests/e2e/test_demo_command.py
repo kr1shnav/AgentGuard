@@ -313,3 +313,17 @@ def test_an_unexpected_result_is_an_error(copy, monkeypatch) -> None:
     result = invoke("demo", "--output", copy, "--json", code=1)
     assert json.loads(result.stdout)["ok"] is False
     assert "Unexpected: Evaluation: no_significant_change" in result.stderr
+
+
+def test_output_that_is_closed_early_is_no_write_error(tmp_path) -> None:
+    process = subprocess.Popen(
+        [sys.executable, "-u", "-m", "agentguard", "demo", "--output", str(tmp_path / "demo")],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    process.stdout.readline()
+    process.stdout.close()
+    with process.stderr as stream:
+        assert stream.read() == ""
+    assert process.wait(timeout=60) == 1
