@@ -108,7 +108,7 @@ Failures:
   support > refund: PermissionError: limit exceeded (origin)
 ```
 
-The tree shows the kind, name, duration, and total tokens of each span, and its status unless it is `completed`. Failures and inconsistencies are listed only if there are any. Error messages are part of the output if they were stored. `show-trace` lists the stored events instead, and [`export`](export.md) writes everything as JSON.
+The tree shows the kind, name, duration, and total tokens of each span, and its status unless it is `completed`. Failures and inconsistencies are listed only if there are any. Error messages are part of the output if they were stored. In a terminal, long traces are [shortened](cli.md#terminals-pipes-and-files). `--failures` and `--depth` select a part of the tree. `show-trace` lists the stored events instead, and [`export`](export.md) writes everything as JSON.
 
 ## Traces and spans
 

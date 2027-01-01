@@ -97,9 +97,9 @@ agentguard --database-url sqlite:///./agentguard.sqlite show-run RUN_ID
 agentguard --database-url sqlite:///./agentguard.sqlite show-trace RUN_ID
 ```
 
-`list-runs` also [filters and sorts](querying.md). `inspect-run`, `metrics`, and `export` show what is derived from the events; see [tracing](tracing.md), [metrics](metrics.md), and [export](export.md).
+`list-runs` also [filters and sorts](querying.md). `inspect-run`, `metrics`, and `export` show what is derived from the events; see [tracing](tracing.md), [metrics](metrics.md), and [export](export.md). The [CLI reference](cli.md) describes all commands.
 
-The same commands can use `AGENTGUARD_DATABASE_URL`. Empty databases and empty traces are reported clearly. Unknown run IDs return a user-facing error and a non-zero exit code; unexpected storage failures retain diagnostic context without exposing an ordinary traceback as the command's normal output.
+The same commands can use `AGENTGUARD_DATABASE_URL`. Empty databases and empty traces are reported clearly. A missing database is named in a note and not created. Unknown run IDs return a user-facing error and a non-zero exit code; unexpected storage failures retain diagnostic context without exposing an ordinary traceback as the command's normal output.
 
 ## Current limitations
 

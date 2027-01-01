@@ -51,7 +51,7 @@ print([(tool.name, tool.calls, tool.failed) for tool in metrics.tools])
 [('lookup_order', 1, 1), ('refund', 1, 1)]
 ```
 
-The metrics cover one run. There is no aggregation over several runs.
+The metrics cover one run. For several runs, [`agentguard run-stats`](cli.md#run-stats) shows the success rate and durations, but no tokens or cost.
 
 ## Fields
 

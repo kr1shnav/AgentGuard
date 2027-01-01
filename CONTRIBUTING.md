@@ -1,6 +1,6 @@
 # Contributing to AgentGuard
 
-Thanks for contributing. AgentGuard is in early development: tracing, storage, framework integrations, observability, testing, and evaluation are implemented, while the dashboard is planned. Keep changes small, focused, and aligned with the [specification](docs/specification.md), which lists the status of each capability.
+Thanks for contributing. AgentGuard is in early development: tracing, storage, framework integrations, observability, testing, and evaluation are implemented, while the dashboard is postponed. Keep changes small, focused, and aligned with the [specification](docs/specification.md), which lists the status of each capability.
 
 ## Development setup
 
@@ -33,7 +33,8 @@ git diff --check
 
 - Add or update tests for implemented behaviour, and a regression test for a fixed defect.
 - Tests must not need API keys or call paid services. Use fake or scripted models.
-- Examples in the integration, observability, testing, evaluation, asynchronous persistence, and reliability guides are executed by tests. The tables of options are compared with the code. Update both together.
+- Examples in the quickstart and in the integration, observability, testing, evaluation, asynchronous persistence, and reliability guides are executed by tests. The tables of options are compared with the code. Update both together.
+- If you add or change a command or an option, update the [CLI reference](docs/cli.md). A test checks that it names all of them.
 - If you change run queries or indexes, compare the results of `uv run python scripts/benchmark_observability.py`.
 
 ## Architecture boundaries

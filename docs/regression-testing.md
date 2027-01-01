@@ -11,7 +11,7 @@ agentguard --database-url support.sqlite evaluate questions.jsonl --target suppo
 agentguard --database-url support.sqlite set-baseline main EVALUATION_ID
 ```
 
-`EVALUATION_ID` is printed by `evaluate` and `list-evaluations`. Then evaluate the next version and compare:
+`EVALUATION_ID` is printed by `evaluate` and `list-evaluations`. Its first characters, or `latest` for the newest evaluation, work too. Then evaluate the next version and compare:
 
 ```shell
 agentguard --database-url support.sqlite evaluate questions.jsonl --target support_agent:run_new_agent --evaluators evaluators.json --json

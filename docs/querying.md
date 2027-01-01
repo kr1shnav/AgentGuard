@@ -26,11 +26,26 @@ Runs 1-1 of 1
 
 `--status`, `--framework`, and `--metadata` can be repeated. Sort with `--sort started_at|duration|agent_name|status` and `--ascending`, page with `--limit` and `--offset`, and print JSON with `--json`.
 
-Without any option, `list-runs` lists all runs in the order of their IDs. With any option, including `--json`, it lists one page: 50 runs, newest first, unless you say otherwise.
+Without any option, `list-runs` lists all runs in the order of their IDs. With any option, including `--json` and `--table`, it lists one page: 50 runs, newest first, unless you say otherwise.
 
 ```shell
 agentguard list-runs --since 2026-01-31 --until 2026-02-01T00:00:00+01:00
 agentguard list-runs --metadata framework=example --sort duration --limit 10 --json
+```
+
+`--table` prints a table with short IDs and durations. Other commands accept these [short IDs](cli.md#naming-runs-and-evaluations).
+
+`run-stats` has the same filters, and summarises the runs instead of listing them:
+
+```shell
+agentguard run-stats --failures --tool refund
+```
+
+```text
+Runs: 1
+Status: 1 failed
+Success rate: 0.0%
+Duration: mean 3.200 s, shortest 3.200 s, longest 3.200 s
 ```
 
 ## Python
@@ -135,7 +150,7 @@ with create_storage_backend(StorageConfig("agentguard.sqlite")) as storage:
 True
 ```
 
-`list-runs` with options needs a queryable backend. The bundled SQLite backend is one.
+`list-runs` with options needs a queryable backend, and `run-stats` one with the protocol `StatisticsStorage`. The bundled SQLite backend is both.
 
 ## Speed and indexes
 

@@ -26,7 +26,9 @@ AgentGuard is in early development. Observing, inspecting, testing, and evaluati
 | Failure diagnostics | Implemented: [location, recovery, and category](tracing.md#failures) of failures |
 | Metrics and cost estimation | Implemented: [timing, tokens, and cost](metrics.md), the last from prices that the user supplies |
 | Querying and export | Implemented: [filters, sorting, and pages](querying.md), and [JSON and JSON Lines](export.md) |
-| CLI for stored runs | Implemented: `list-runs`, `show-run`, `show-trace`, `inspect-run`, `metrics`, and `export` |
+| CLI for stored runs | Implemented: [`list-runs`, `run-stats`, `show-run`, `show-trace`, `inspect-run`, `metrics`, and `export`](cli.md) |
+| Installation check | Implemented: [`doctor`](cli.md#doctor) for Python, packages, integrations, and the database |
+| Demo without credentials | Implemented: a [scripted agent](../examples/demo/README.md) with real tools, and a [quickstart](quickstart.md) |
 | Test case definitions | Implemented: [cases and suites](testing.md) in Python and JSON, and [datasets](datasets.md) in JSONL |
 | Behaviour assertions | Implemented: [output, tools, order, status, duration, tokens, cost, and custom functions](testing.md#assertions), checked after the execution |
 | Evaluation | Implemented: [deterministic evaluators, and optional model judges](evaluators.md) with a model that the user supplies |
@@ -34,7 +36,7 @@ AgentGuard is in early development. Observing, inspecting, testing, and evaluati
 | Repeated tool-call detection | Partly: `tool_called` limits the calls of a tool that is named. General loop detection is planned |
 | CLI test execution | Implemented: `test` and `evaluate` |
 | Regression comparisons | Implemented: [stored baselines and tolerances](regression-testing.md) with `compare`, `show-evaluation`, `list-evaluations`, and `set-baseline` |
-| Minimal dashboard for inspecting test runs | Planned |
+| Minimal dashboard for inspecting test runs | Planned, postponed |
 
 The directory `dashboard` is a placeholder for planned work.
 
@@ -51,7 +53,7 @@ An adapter observes a framework and normalizes what it reports into events. The 
 | `agentguard.tracing` | Dispatching, ordering, and recording events |
 | `agentguard.storage` | The storage protocols, run queries, and the synchronous and asynchronous SQLite backends |
 | `agentguard.observability` | Traces, failures, metrics, cost estimates, and export |
-| `agentguard.cli` | Commands for stored runs |
+| `agentguard.cli` | Commands for stored runs, tests, evaluations, and the installation |
 
 These boundaries apply:
 
@@ -67,4 +69,4 @@ Details are in the documents on the [overall architecture](architecture.md), [ad
 
 ## History
 
-The first step established the package and documentation structure only. Tracing and SQLite storage followed, then the integrations for LangGraph, LangChain, and the OpenAI Agents SDK, and after them observability and asynchronous persistence.
+The first step established the package and documentation structure only. Tracing and SQLite storage followed, then the integrations for LangGraph, LangChain, and the OpenAI Agents SDK, and after them observability, asynchronous persistence, and testing and evaluation. The CLI was then extended, and the demo added.
