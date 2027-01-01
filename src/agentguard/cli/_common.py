@@ -35,6 +35,10 @@ PricingOption = Annotated[
     Path | None, typer.Option(help="JSON file with your model prices, for cost estimates.")
 ]
 AllOption = Annotated[bool, typer.Option("--all", help="Print everything, also in a terminal.")]
+OutputOption = Annotated[
+    Path | None, typer.Option("--output", "-o", help="Also write the JSON document to this file.")
+]
+ForceOption = Annotated[bool, typer.Option("--force", help="Replace an existing file.")]
 JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON document.")]
 
 
@@ -198,6 +202,16 @@ def check_output(ctx: typer.Context, path: Path | None, force: bool) -> None:
         fail(f"{path} is the database; choose another file", code=2)
     if not force:
         fail(f"file exists: {path}; use --force to replace it", code=2)
+
+
+def write_document(path: Path, document: Any) -> None:
+    """Write a JSON document as UTF-8, which a redirection in PowerShell does not."""
+    text = json.dumps(document, indent=2) + "\n"
+    try:
+        write_file(path, lambda stream: stream.write(text))
+    except OSError as exc:
+        fail(f"cannot write {path}: {exc.strerror}", code=2)
+    typer.echo(f"Wrote {path}.", err=True)
 
 
 def write_file(path: Path, write: Callable[[TextIO], Any]) -> None:

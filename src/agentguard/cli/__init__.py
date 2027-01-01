@@ -16,6 +16,7 @@ from agentguard import __version__
 from agentguard.cli import _filters
 from agentguard.cli._common import (
     AllOption,
+    ForceOption,
     JsonOption,
     PricingOption,
     check_output,
@@ -427,7 +428,7 @@ def export(
         ),
     ] = True,
     pricing: PricingOption = None,
-    force: Annotated[bool, typer.Option("--force", help="Replace an existing file.")] = False,
+    force: ForceOption = False,
 ) -> None:
     """Export a run with its spans, metrics, failures, and events."""
     table = load_pricing(pricing)

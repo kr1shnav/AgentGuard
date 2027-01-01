@@ -18,8 +18,11 @@ import typer
 from pydantic import ValidationError
 
 from agentguard.cli._common import (
+    ForceOption,
     JsonOption,
+    OutputOption,
     PricingOption,
+    check_output,
     database_url,
     echo,
     echo_json,
@@ -30,6 +33,7 @@ from agentguard.cli._common import (
     open_storage,
     parse_metadata,
     parse_run_id,
+    write_document,
 )
 from agentguard.cli._find import EVALUATION_HELP, LATEST, find_evaluation
 from agentguard.cli._render_evaluation import (
@@ -288,6 +292,8 @@ def compare(
             help="Allowed deviation, absolute (0.05) or relative (10%); repeatable.",
         ),
     ] = None,
+    output: OutputOption = None,
+    force: ForceOption = False,
     as_json: JsonOption = False,
 ) -> None:
     """Compare an evaluation with a baseline.
@@ -296,6 +302,7 @@ def compare(
     everything could be compared. Every other failure is 2.
     """
     tolerances = _parse_tolerances(tolerance or [])
+    check_output(ctx, output, force)
     stored = open_storage(database_url(ctx), create_evaluation_store, 2, reading=True)
     with stored as store, _errors(2):
         old, new = find_evaluation(store, baseline), find_evaluation(store, current)
@@ -310,8 +317,11 @@ def compare(
             common_cases_only=common_cases,
         )
     _check_score_tolerances(tolerances, result)
+    document = result.model_dump(mode="json")
+    if output is not None:
+        write_document(output, document)
     if as_json:
-        echo_json(result.model_dump(mode="json"))
+        echo_json(document)
     else:
         echo_lines(render_comparison(result))
     if result.verdict is Verdict.REGRESSION:
@@ -326,16 +336,23 @@ def show_evaluation(
     failures: Annotated[
         bool, typer.Option("--failures", help="List only the cases that did not pass.")
     ] = False,
+    output: OutputOption = None,
+    force: ForceOption = False,
     as_json: JsonOption = False,
 ) -> None:
     """Show a stored evaluation with its cases."""
+    check_output(ctx, output, force)
     statuses = [item for item in CaseStatus if item is not CaseStatus.PASSED] if failures else None
     with open_storage(database_url(ctx), create_evaluation_store, reading=True) as store, _errors():
         found = find_evaluation(store, evaluation)
+        if output is not None or as_json:
+            document = _evaluation_document(found, store.iter_cases(found.info.id, statuses))
+            if output is not None:
+                write_document(output, document)
+            if as_json:
+                echo_json(document)
+                return
         cases = store.iter_cases(found.info.id, statuses)
-        if as_json:
-            echo_json(_evaluation_document(found, cases))
-            return
         for case in cases:
             echo_lines(render_case(case))
         echo("")
@@ -419,6 +436,7 @@ EXAMPLES: Mapping[str, tuple[str, ...]] = {
     "compare": (
         "compare main latest",
         "compare main latest --tolerance quality=0.05 --json",
+        "compare main latest --output comparison.json",
     ),
     "show-evaluation": ("show-evaluation latest", "show-evaluation main --json"),
     "list-evaluations": ("list-evaluations",),

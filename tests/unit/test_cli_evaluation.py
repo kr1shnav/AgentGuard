@@ -309,6 +309,28 @@ def test_baseline_and_comparison(invoke) -> None:
     assert "Result: improvement" in invoke("compare", bad, "main").stdout
 
 
+def test_results_are_written_to_files(invoke, tmp_path) -> None:
+    good = evaluate(invoke)["info"]["id"]
+    bad = evaluate(invoke, "agent:bad")["info"]["id"]
+    path = tmp_path / "result.json"
+    for command, code in ((("compare", good, bad), 1), (("show-evaluation", bad), 0)):
+        expected = invoke(*command, "--json", code=code).stdout
+        text = invoke(*command, code=code).stdout
+        result = invoke(*command, "-o", path, code=code)
+        assert (result.stdout, result.stderr) == (text, f"Wrote {path}.\n")
+        assert path.read_bytes() == expected.encode()
+
+        path.write_text("mine")
+        assert "--force" in invoke(*command, "-o", path, code=2).stderr
+        assert path.read_text() == "mine"
+        assert invoke(*command, "-o", path, "--force", "--json", code=code).stdout == expected
+        assert path.read_bytes() == expected.encode()
+        path.unlink()
+        for other in (tmp_path, tmp_path / "missing" / "result.json", tmp_path / "db.sqlite"):
+            invoke(*command, "-o", other, "--force", code=2)
+    assert evaluate(invoke)["summary"]["cases"]["total"] == 2  # The database is intact.
+
+
 def test_comparison_of_different_datasets(invoke, tmp_path) -> None:
     first = evaluate(invoke)["info"]["id"]
     (tmp_path / "facts.jsonl").write_text(json.dumps(CASES[0]))
