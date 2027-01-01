@@ -36,11 +36,13 @@ openai-agents = ["openai-agents>=0.28,<0.31"]
 agentguard = "agentguard.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/agentguard"]
+# Unlike force-include, this leaves out files that Git ignores, such as a recorded demo.
+only-include = ["src/agentguard", "examples/demo"]
+dev-mode-dirs = ["src"]
 
-[tool.hatch.build.targets.wheel.force-include]
-# For the command "agentguard demo". An editable installation uses the directory itself.
-"examples/demo" = "agentguard/_demo"
+[tool.hatch.build.targets.wheel.sources]
+"src/agentguard" = "agentguard"
+"examples/demo" = "agentguard/_demo"  # For the command "agentguard demo".
 
 [tool.pytest.ini_options]
 addopts = "--strict-config --strict-markers"

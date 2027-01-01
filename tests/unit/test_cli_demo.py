@@ -22,7 +22,9 @@ def test_finds_the_demo_of_a_wheel(tmp_path, monkeypatch) -> None:
 
     with (ROOT / "pyproject.toml").open("rb") as stream:
         wheel = tomllib.load(stream)["tool"]["hatch"]["build"]["targets"]["wheel"]
-    installed = tmp_path / "site-packages" / wheel["force-include"]["examples/demo"]
+    assert all((ROOT / source).is_dir() for source in wheel["only-include"])
+    assert set(wheel["sources"]) == set(wheel["only-include"])
+    installed = tmp_path / "site-packages" / wheel["sources"]["examples/demo"]
     installed.mkdir()
     (installed / "run_demo.py").touch()
     assert demo_directory() == installed.resolve()
