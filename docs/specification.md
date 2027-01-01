@@ -28,7 +28,7 @@ AgentGuard is in early development. Observing, inspecting, testing, and evaluati
 | Querying and export | Implemented: [filters, sorting, and pages](querying.md), and [JSON and JSON Lines](export.md) |
 | CLI for stored runs | Implemented: [`list-runs`, `run-stats`, `show-run`, `show-trace`, `inspect-run`, `metrics`, and `export`](cli.md) |
 | Installation check | Implemented: [`doctor`](cli.md#doctor) for Python, packages, integrations, and the database |
-| Demo without credentials | Implemented: a [scripted agent](../examples/demo/README.md) with real tools, and a [quickstart](quickstart.md) |
+| Demo without credentials | Implemented: [`agentguard demo`](demo.md) runs a scripted agent with real tools, and a [quickstart](quickstart.md) explains it |
 | Test case definitions | Implemented: [cases and suites](testing.md) in Python and JSON, and [datasets](datasets.md) in JSONL |
 | Behaviour assertions | Implemented: [output, tools, order, status, duration, tokens, cost, and custom functions](testing.md#assertions), checked after the execution |
 | Evaluation | Implemented: [deterministic evaluators, and optional model judges](evaluators.md) with a model that the user supplies |
