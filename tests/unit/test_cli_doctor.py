@@ -131,3 +131,12 @@ def test_expectations_match_the_project_file() -> None:
     assert {item.extra for item in diagnostics.INTEGRATIONS} <= set(
         project["optional-dependencies"]
     )
+
+
+def test_shows_whether_model_calls_are_disabled(tmp_path, monkeypatch) -> None:
+    variable = "AGENTGUARD_DISABLE_MODEL_CALLS"
+    monkeypatch.delenv(variable, raising=False)
+    path = tmp_path / "db.sqlite"
+    assert checks(path)["model-calls"]["message"] == "allowed only with --allow-model-calls"
+    monkeypatch.setenv(variable, "private")
+    assert checks(path)["model-calls"]["message"] == f"disabled (from {variable})"

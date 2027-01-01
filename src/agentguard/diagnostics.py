@@ -15,6 +15,7 @@ from pathlib import Path
 
 import agentguard
 from agentguard.config import DATABASE_URL_ENV, StorageConfig
+from agentguard.evaluation.judge import DISABLE_VARIABLE, model_calls_disabled
 from agentguard.integrations import AdapterError
 from agentguard.integrations.langchain import compat as langchain
 from agentguard.integrations.langgraph import LangGraphAdapter
@@ -97,6 +98,7 @@ def run_checks(
         ),
         *(_check_package(name) for name in CORE_PACKAGES),
         *(_check_integration(item, load_integrations) for item in INTEGRATIONS),
+        _check_model_calls(),
         *_check_database(database),
     )
 
@@ -144,6 +146,13 @@ def _check_integration(item: _Integration, load: bool) -> Check:
             message = f"{version} cannot be imported ({type(exc).__name__})"
             return Check(check_id, CheckStatus.ERROR, message, f"re{install}")
     return Check(check_id, CheckStatus.OK, version)
+
+
+def _check_model_calls() -> Check:
+    message = "allowed only with --allow-model-calls"
+    if model_calls_disabled():
+        message = f"disabled (from {DISABLE_VARIABLE})"
+    return Check("model-calls", CheckStatus.INFO, message)
 
 
 def _check_database(database: str | None) -> Iterator[Check]:
