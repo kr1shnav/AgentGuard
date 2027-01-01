@@ -19,6 +19,7 @@ htmlcov/
 *.sqlite
 *.sqlite3
 agentguard-demo/
+agentguard-regression/
 .env
 .env.*
 !.env.example
