@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -14,7 +14,15 @@ from uuid import UUID
 import typer
 
 import agentguard
-from agentguard.cli._common import database_url, echo, fail, open_storage, write_file
+from agentguard.cli._common import (
+    JsonOption,
+    database_url,
+    echo,
+    echo_json,
+    fail,
+    open_storage,
+    write_file,
+)
 from agentguard.evaluation import (
     Comparison,
     EvaluationResult,
@@ -34,6 +42,7 @@ from agentguard.testing import Execution, load_execution
 # The same names as in run_demo.py, so that both accept each other's directory.
 MARKER, DATABASE, EXPORT = ".agentguard-demo", "demo.sqlite", "trace.json"
 BASELINE = "demo"
+VERSIONS = ("1", "2")  # The second one has a regression.
 # The runs take so little time that a busy computer would look like a regression.
 DURATION_TOLERANCE = 2
 EXPORTED = 1  # The recovered run has the most to see.
@@ -50,6 +59,7 @@ def demo(
     reset: Annotated[
         bool, typer.Option("--reset", help="Delete the files of an earlier demo first.")
     ] = False,
+    as_json: JsonOption = False,
 ) -> None:
     """Record and evaluate a small agent, and show what AgentGuard finds out.
 
@@ -70,10 +80,12 @@ def demo(
         if reset:
             _reset(output)
         with _modules(source) as script:
-            problems = _run(script, source, output)
-    for problem in problems:
+            document = _run(script, source, output, echo if not as_json else None)
+    if as_json:
+        echo_json(document)
+    for problem in document["problems"]:
         typer.echo(f"Unexpected: {problem}", err=True)
-    if problems:
+    if not document["ok"]:
         raise typer.Exit(1)
 
 
@@ -134,11 +146,14 @@ def _reset(output: Path) -> None:
             fail(f"cannot delete {output / name}; is another program using it?")
 
 
-def _run(script: Any, source: Path, output: Path) -> list[str]:
-    """Execute and show everything. Return what did not go as intended."""
+def _run(
+    script: Any, source: Path, output: Path, show: Callable[[str], None] | None
+) -> dict[str, Any]:
+    """Execute everything, and describe it with ``show`` and in the returned document."""
+    say = show or (lambda line: None)
     pricing = PricingTable.from_file(source / "pricing.json")
-    echo("A research assistant answers three questions. Its model is scripted; the tools,")
-    echo("errors, and times are real. Tokens are counted words, prices are invented.")
+    say("A research assistant answers three questions. Its model is scripted; the tools,")
+    say("errors, and times are real. Tokens are counted words, prices are invented.")
     problems: list[str] = []
     runs: list[Execution] = []
     database = str(output / DATABASE)
@@ -147,34 +162,72 @@ def _run(script: Any, source: Path, output: Path) -> list[str]:
             run = load_execution(storage, script.record(storage, scenario), pricing)
             runs.append(run)
             problems += script.check(scenario, run)
-            echo("")
-            echo(f"{number}. {scenario.title}")
-            script.show(scenario, run)
-            echo(f"   Run ID:   {run.run.id}")
+            if show:
+                say("")
+                say(f"{number}. {scenario.title}")
+                script.show(scenario, run)
+                say(f"   Run ID:   {run.run.id}")
         exported = runs[EXPORTED].run.id
         write_file(
             output / EXPORT,
             lambda stream: write_trace(storage, exported, stream, pricing=pricing),
         )
         old, new, comparison = _evaluate(script, source, storage, database, pricing)
-    echo("")
-    echo("4. Evaluation: the agent and a new version of it, with the same test cases")
-    for label, report in (("Current:", old), ("New:", new)):
-        summary = report.evaluation.summary.cases
-        echo(f"   {label:<9} {summary.passed} of {summary.total} cases passed")
-    echo(f"   Result:   {comparison.verdict}")
-    for case in comparison.cases:
-        echo(f"             {case.case_id}: {case.reason}")
-    if not old.evaluation.summary.cases.successful or comparison.verdict is not Verdict.REGRESSION:
+    successful = [item.evaluation.summary.cases.successful for item in (old, new)]
+    if successful != [True, False] or comparison.verdict is not Verdict.REGRESSION:
         problems.append(f"Evaluation: {comparison.verdict}")
-    echo("")
-    echo(f"Database:       {output / DATABASE}")
-    echo(f"Exported run 2: {output / EXPORT}")
+    say("")
+    say("4. Evaluation: the agent and a new version of it, with the same test cases")
+    for label, result in (("Current:", old), ("New:", new)):
+        summary = result.evaluation.summary.cases
+        say(f"   {label:<9} {summary.passed} of {summary.total} cases passed")
+    say(f"   Result:   {comparison.verdict}")
+    for case in comparison.cases:
+        say(f"             {case.case_id}: {case.reason}")
+    say("")
+    say(f"Database:       {output / DATABASE}")
+    say(f"Exported run 2: {output / EXPORT}")
     # A short path is easier to read, and works in the directory where the demo was started.
     here = Path.cwd()
     shown = output.relative_to(here) if output.is_relative_to(here) else output
-    _show_commands(script.quote(shown / DATABASE), [item.run.id for item in runs])
-    return problems
+    for line in _commands(script.quote(shown / DATABASE), [item.run.id for item in runs]):
+        say(line)
+    return {
+        "ok": not problems,
+        "problems": problems,
+        "database": database,
+        "export": {"path": str(output / EXPORT), "run_id": str(exported)},
+        "runs": [
+            _describe(scenario, run) for scenario, run in zip(script.SCENARIOS, runs, strict=True)
+        ],
+        "evaluations": [
+            {
+                "id": str(result.evaluation.info.id),
+                "agent_version": version,
+                "cases": result.evaluation.summary.cases.model_dump(mode="json"),
+            }
+            for version, result in zip(VERSIONS, (old, new), strict=True)
+        ],
+        "baseline": BASELINE,
+        "comparison": {
+            "verdict": comparison.verdict.value,
+            "cases": [
+                {"case_id": case.case_id, "reason": case.reason} for case in comparison.cases
+            ],
+        },
+    }
+
+
+def _describe(scenario: Any, run: Execution) -> dict[str, Any]:
+    return {
+        "id": str(run.run.id),
+        "scenario": scenario.title,
+        "question": scenario.question,
+        "status": run.run.status.value,
+        "answer": run.output.text if run.output else None,
+        "error": run.trace.error.model_dump(mode="json") if run.trace.error else None,
+        "figures": run.figures().model_dump(mode="json"),
+    }
 
 
 def _evaluate(
@@ -193,7 +246,7 @@ def _evaluate(
         )
         old, new = (
             runner.run(dataset, target(version), metadata={"agent_version": version})
-            for version in ("1", "2")
+            for version in VERSIONS
         )
         store.set_baseline(BASELINE, old.evaluation.info.id)
     tolerances = Tolerances(duration_seconds=Tolerance(absolute=DURATION_TOLERANCE))
@@ -203,22 +256,23 @@ def _evaluate(
     return old, new, comparison
 
 
-def _show_commands(database: str, runs: list[UUID]) -> None:
+def _commands(database: str, runs: list[UUID]) -> Iterator[str]:
+    """Return what the user can do next."""
     # A program that "uv run" started is not on the PATH of the shell.
     prefix = "uv run " if "UV_RUN_RECURSION_DEPTH" in os.environ else ""
     command = f"  {prefix}agentguard --database-url {database}"
     _, recovered, failed = (str(run_id)[:8] for run_id in runs)
-    echo("")
-    echo("Look at what was recorded:")
-    echo(f"{command} list-runs --table")
-    echo(f"{command} inspect-run {recovered}")
-    echo(f"{command} inspect-run {failed} --failures")
-    echo(f"{command} metrics {recovered}")
-    echo("")
-    echo("See why the new version is worse (compare exits with 1 for a regression):")
-    echo(f"{command} show-evaluation latest --failures")
+    yield ""
+    yield "Look at what was recorded:"
+    yield f"{command} list-runs --table"
+    yield f"{command} inspect-run {recovered}"
+    yield f"{command} inspect-run {failed} --failures"
+    yield f"{command} metrics {recovered}"
+    yield ""
+    yield "See why the new version is worse (compare exits with 1 for a regression):"
+    yield f"{command} show-evaluation latest --failures"
     tolerance = f"--tolerance duration_seconds={DURATION_TOLERANCE}"
-    echo(f"{command} compare {BASELINE} latest {tolerance}")
+    yield f"{command} compare {BASELINE} latest {tolerance}"
 
 
 __all__ = ["demo", "demo_directory"]

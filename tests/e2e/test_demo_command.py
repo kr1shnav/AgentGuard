@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 from agentguard.cli import app
 from agentguard.config import DATABASE_URL_ENV, StorageConfig
 from agentguard.core import AgentRun, RunStatus
-from agentguard.evaluation import create_evaluation_store
+from agentguard.evaluation import compare_evaluations, create_evaluation_store
 from agentguard.observability import read_trace
 from agentguard.storage import SQLiteStorageBackend, create_storage_backend
 
@@ -185,7 +185,7 @@ def test_suggested_commands_work(demo, monkeypatch) -> None:
         assert invoke(*words, code=int(words[2] == "compare")).stdout
 
 
-@pytest.mark.parametrize("options", [(), ("--reset",)])
+@pytest.mark.parametrize("options", [(), ("--reset",), ("--json",)])
 def test_refuses_the_database_of_a_user(tmp_path, options) -> None:
     output = tmp_path / "mine"
     # The name is one that the demo uses, but the demo did not create this file.
@@ -257,6 +257,33 @@ def test_reset_reports_files_in_use(copy, monkeypatch) -> None:
     assert files(copy) == before
 
 
+def test_json_is_one_document_and_the_environment_is_restored(tmp_path, monkeypatch) -> None:
+    configured = tmp_path / "configured.sqlite"
+    before = user_database(configured)
+    monkeypatch.setenv(DATABASE_URL_ENV, str(configured))
+    environment = dict(os.environ)
+    path, directory = list(sys.path), Path.cwd()
+
+    output = tmp_path / "new" / "demo"  # The parent does not exist either.
+    result = invoke("demo", "--output", output, "--json")
+    document = json.loads(result.stdout)  # Fails if anything else is printed.
+    assert result.stderr == ""
+    runs = stored_runs(output)[:3]
+    assert [(run["id"], run["status"]) for run in document["runs"]] == [
+        (str(run.id), run.status) for run in runs
+    ]
+    assert document["ok"] is True
+    assert document["export"]["run_id"] == str(runs[1].id)
+    assert [item["id"] for item in document["evaluations"]] == [
+        str(item.info.id) for item in reversed(evaluations(output))
+    ]
+    assert document["comparison"]["verdict"] == "regression"
+
+    assert configured.read_bytes() == before
+    assert dict(os.environ) == environment
+    assert (sys.path, Path.cwd()) == (path, directory)
+
+
 def test_suggestions_fit_uv(copy, monkeypatch) -> None:
     monkeypatch.delenv("UV_RUN_RECURSION_DEPTH", raising=False)
     assert "\n  agentguard --database-url" in invoke("demo", "--output", copy).stdout
@@ -276,3 +303,13 @@ def test_reports_a_damaged_database_and_a_bad_parent(copy) -> None:
     (copy / "demo.sqlite").write_bytes(b"not a database" * 100)
     assert "demo.sqlite" in invoke("demo", "--output", copy, code=1).stderr
     invoke("demo", "--output", copy / "trace.json" / "below", code=1)
+
+
+def test_an_unexpected_result_is_an_error(copy, monkeypatch) -> None:
+    def same(baseline, baseline_cases, current, current_cases, **options):
+        return compare_evaluations(baseline, baseline_cases, baseline, baseline_cases, **options)
+
+    monkeypatch.setattr("agentguard.cli._demo.compare_evaluations", same)
+    result = invoke("demo", "--output", copy, "--json", code=1)
+    assert json.loads(result.stdout)["ok"] is False
+    assert "Unexpected: Evaluation: no_significant_change" in result.stderr

@@ -468,7 +468,9 @@ app.command(
 for _name, _command in COMMANDS.items():
     app.command(_name, rich_help_panel=TESTING, epilog=examples(*EXAMPLES[_name]))(_command)
 app.command(
-    "demo", rich_help_panel=SETUP, epilog=examples("demo", "demo --output my-demo --reset")
+    "demo",
+    rich_help_panel=SETUP,
+    epilog=examples("demo", "demo --output my-demo --reset", "demo --json"),
 )(demo)
 app.command("doctor", rich_help_panel=SETUP, epilog=examples("doctor", "doctor --json"))(doctor)
 
