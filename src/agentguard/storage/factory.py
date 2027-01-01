@@ -30,5 +30,5 @@ def _prepared_database(config: StorageConfig | None) -> str:
     """Return the configured database after creating its directory."""
     database_url = (config or StorageConfig()).database_url
     if not database_url.startswith("sqlite://"):
-        Path(database_url).expanduser().absolute().parent.mkdir(parents=True, exist_ok=True)
+        Path(database_url).absolute().parent.mkdir(parents=True, exist_ok=True)
     return database_url

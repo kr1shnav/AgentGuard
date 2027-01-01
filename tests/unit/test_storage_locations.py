@@ -7,11 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from agentguard.config import StorageConfig
 from agentguard.core.models import AgentRun
 from agentguard.evaluation.store import SQLiteEvaluationStore
 from agentguard.storage import (
     SQLiteStorageBackend,
     StorageError,
+    create_storage_backend,
     database_file,
     read_only_url,
 )
@@ -92,3 +94,13 @@ def test_network_path_is_not_a_host() -> None:
     assert "file:////server/share/x.sqlite" in read_only_url("//server/share/x.sqlite").replace(
         "%2F", "/"
     ).replace("%3A", ":")
+
+
+def test_home_directory_in_a_configured_path(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("AGENTGUARD_DATABASE_URL", "~/new/db.sqlite")
+    create_storage_backend().close()
+    assert (tmp_path / "new" / "db.sqlite").is_file()
+    for database in ("~/x.sqlite", Path("~/x.sqlite")):
+        assert Path(StorageConfig(database).database_url) == tmp_path / "x.sqlite"

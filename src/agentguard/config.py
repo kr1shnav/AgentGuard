@@ -44,13 +44,14 @@ class StorageConfig:
         if isinstance(value, Path):
             if not str(value):
                 raise ValueError("database path cannot be empty")
-            return str(value)
+            return os.path.expanduser(value)
         if not isinstance(value, str) or not value.strip():
             raise ValueError("database URL or path cannot be empty")
 
         database_url = value.strip()
         if "://" not in database_url:
-            return database_url
+            # A shell does not expand "~" in an environment variable or after "=".
+            return os.path.expanduser(database_url)
         parsed = urlparse(database_url)
         if parsed.scheme != "sqlite":
             raise ValueError("only sqlite database URLs are supported")
