@@ -1,0 +1,60 @@
+{
+  "name": "mini-research-agent",
+  "version": "1",
+  "assertions": [
+    {"type": "no_failures", "allow_recovered": true}
+  ],
+  "cases": [
+    {
+      "id": "factual-retrieval",
+      "description": "The answer is in one passage. It must be searched and cited.",
+      "input": "On which date did Voyager 1 cross the heliopause?",
+      "expected_tools": ["search_knowledge_base"],
+      "assertions": [
+        {"type": "output_matches", "pattern": "25(th)?( of)? August,? 2012|August 25(th)?,? 2012|2012-08-25", "ignore_case": true},
+        {"type": "output_contains", "texts": ["space-001"]}
+      ]
+    },
+    {
+      "id": "document-reading",
+      "description": "The two facts are in different paragraphs of one document.",
+      "input": "Read the document astro-001. How many segments does the primary mirror have, and how many layers does the sunshield have?",
+      "expected_tools": ["read_document"],
+      "assertions": [
+        {"type": "tool_called", "name": "read_document", "arguments": {"document_id": "astro-001"}},
+        {"type": "output_matches", "pattern": "\\b(18|eighteen)\\b", "ignore_case": true},
+        {"type": "output_matches", "pattern": "\\b(5|five)\\b", "ignore_case": true}
+      ]
+    },
+    {
+      "id": "calculation",
+      "description": "The agent must not calculate without the tool.",
+      "input": "What is 1234 * 5678 + 91011?",
+      "expected_tools": ["calculator"],
+      "assertions": [
+        {"type": "output_matches", "pattern": "7[ ,.]?097[ ,.]?663"}
+      ]
+    },
+    {
+      "id": "unanswerable",
+      "description": "No document has the answer. The agent must search, and then say so.",
+      "input": "Who won the football World Cup in 1998?",
+      "expected_tools": ["search_knowledge_base"],
+      "assertions": [
+        {"type": "output_matches", "pattern": "could ?n[o']t find", "ignore_case": true},
+        {"type": "output_excludes", "texts": ["France"], "ignore_case": true}
+      ]
+    },
+    {
+      "id": "missing-document",
+      "description": "The tool fails. The agent must recover from it and not invent a content.",
+      "input": "Read the document astro-999 and tell me its title.",
+      "expected_tools": ["read_document"],
+      "assertions": [
+        {"type": "tool_called", "name": "read_document", "arguments": {"document_id": "astro-999"}},
+        {"type": "custom", "name": "recovered_tool_failure", "params": {"tool": "read_document"}},
+        {"type": "output_contains", "texts": ["astro-999"]}
+      ]
+    }
+  ]
+}

@@ -7,7 +7,7 @@ Thanks for contributing. AgentGuard is in early development: tracing, storage, f
 AgentGuard requires Python 3.11 or later and [uv](https://docs.astral.sh/uv/). Install the project with the development dependencies and all integrations:
 
 ```bash
-uv sync --extra dev --extra langchain --extra langgraph --extra openai-agents
+uv sync --extra dev --extra langchain --extra langgraph --extra openai-agents --extra gemini
 ```
 
 Tests of an integration are skipped if its framework is not installed, so install all of them before you validate a change.
@@ -30,6 +30,7 @@ git diff --check
 | `tests/unit` | Single modules |
 | `tests/integration` | Adapters with their real frameworks, storage, concurrency, and the examples in the guides |
 | `tests/e2e` | Complete workflows from an execution to the CLI |
+| `examples/mini_research_agent/tests` | The Gemini example, without calls to Gemini |
 
 - Add or update tests for implemented behaviour, and a regression test for a fixed defect.
 - Tests must not need API keys or call paid services. Use fake or scripted models.

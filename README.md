@@ -105,6 +105,7 @@ Delivery is not exactly-once: events that are still waiting are lost if the proc
 
 - [Quickstart](docs/quickstart.md)
 - [Demo](docs/demo.md), and its [source](examples/demo/README.md)
+- [Research agent](examples/mini_research_agent/README.md) with Gemini and LangChain, a complete example with a real model
 - [CLI reference](docs/cli.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Traces, spans, and failures](docs/tracing.md)

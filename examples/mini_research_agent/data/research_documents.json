@@ -1,0 +1,90 @@
+{
+  "documents": [
+    {
+      "id": "space-001",
+      "title": "The Voyager probes reach interstellar space",
+      "topic": "space exploration",
+      "source": {"name": "NASA Science: Voyager", "url": "https://science.nasa.gov/mission/voyager/"},
+      "paragraphs": [
+        "NASA launched Voyager 2 on 20 August 1977 and Voyager 1 on 5 September 1977. Voyager 1 took a faster path and passed Jupiter and Saturn first. Voyager 2 is the only spacecraft that has visited Uranus and Neptune.",
+        "Voyager 1 crossed the heliopause, the boundary where the solar wind gives way to the interstellar medium, on 25 August 2012. It was the first spacecraft to do so. Voyager 2 followed on 5 November 2018.",
+        "Each probe carries a gold-plated record with sounds and images of Earth. Radioisotope thermoelectric generators supply the electricity, and their output falls every year, so instruments are switched off one after another."
+      ]
+    },
+    {
+      "id": "space-002",
+      "title": "Apollo 11, the first crewed Moon landing",
+      "topic": "space exploration",
+      "source": {"name": "NASA: Apollo 11", "url": "https://www.nasa.gov/mission/apollo-11/"},
+      "paragraphs": [
+        "Apollo 11 was launched on 16 July 1969 with Neil Armstrong, Buzz Aldrin, and Michael Collins. The lunar module Eagle landed in the Sea of Tranquility on 20 July 1969.",
+        "Armstrong and Aldrin worked on the surface for about two and a half hours while Collins stayed in lunar orbit. The crew returned with about 21.5 kilograms of lunar samples and splashed down on 24 July 1969."
+      ]
+    },
+    {
+      "id": "astro-001",
+      "title": "The James Webb Space Telescope",
+      "topic": "astronomy",
+      "source": {"name": "NASA Science: Webb", "url": "https://science.nasa.gov/mission/webb/"},
+      "paragraphs": [
+        "The James Webb Space Telescope was launched on 25 December 2021. It observes mainly in infrared light, which shows distant galaxies and objects behind dust.",
+        "It orbits the Sun near the second Lagrange point, L2, about 1.5 million kilometres from Earth. A sunshield with five layers keeps the instruments cold.",
+        "The primary mirror is 6.5 metres wide. It consists of 18 hexagonal segments of beryllium with a thin coating of gold, which reflects infrared light well."
+      ]
+    },
+    {
+      "id": "astro-002",
+      "title": "Pulsars and neutron stars",
+      "topic": "astronomy",
+      "source": {"name": "Wikipedia: Pulsar", "url": "https://en.wikipedia.org/wiki/Pulsar"},
+      "paragraphs": [
+        "A neutron star is the collapsed core of a massive star after a supernova. It has more mass than the Sun in a sphere with a diameter of roughly 20 kilometres.",
+        "A pulsar is a rotating neutron star whose beams of radiation sweep past Earth, so it appears to pulse. Jocelyn Bell Burnell discovered the first one in 1967. It had a period of about 1.34 seconds."
+      ]
+    },
+    {
+      "id": "energy-001",
+      "title": "Efficiency of solar cells",
+      "topic": "renewable energy",
+      "source": {
+        "name": "Wikipedia: Shockley-Queisser limit",
+        "url": "https://en.wikipedia.org/wiki/Shockley%E2%80%93Queisser_limit"
+      },
+      "paragraphs": [
+        "A photovoltaic cell turns light into electricity. Photons with enough energy lift electrons in a semiconductor, usually silicon, across its band gap.",
+        "The Shockley-Queisser limit is the highest theoretical efficiency of a solar cell with a single junction. It is about 33.7 percent, for a band gap of 1.34 electronvolts without concentrated light.",
+        "Cells with several junctions absorb different parts of the spectrum in different layers and can therefore exceed this limit."
+      ]
+    },
+    {
+      "id": "energy-002",
+      "title": "How much power a wind turbine can extract",
+      "topic": "renewable energy",
+      "source": {"name": "Wikipedia: Betz's law", "url": "https://en.wikipedia.org/wiki/Betz%27s_law"},
+      "paragraphs": [
+        "The power in wind grows with the cube of its speed: twice the wind speed gives eight times the power. It grows linearly with the area that the rotor sweeps.",
+        "According to Betz's law, no turbine in open flow can capture more than 16/27, or 59.3 percent, of the kinetic energy of the wind. Air must keep moving behind the rotor, so some energy always remains in it."
+      ]
+    },
+    {
+      "id": "ai-001",
+      "title": "The Transformer architecture",
+      "topic": "artificial intelligence",
+      "source": {"name": "Vaswani et al., 2017", "url": "https://arxiv.org/abs/1706.03762"},
+      "paragraphs": [
+        "The Transformer is a neural network architecture that was introduced in 2017 in the paper Attention Is All You Need. It relies on attention and uses neither recurrence nor convolution.",
+        "Self-attention relates all positions of a sequence to each other, so training can run in parallel. The base model of the paper has 8 attention heads and 6 layers each in the encoder and the decoder."
+      ]
+    },
+    {
+      "id": "ai-002",
+      "title": "Retrieval-augmented generation",
+      "topic": "artificial intelligence",
+      "source": {"name": "Lewis et al., 2020", "url": "https://arxiv.org/abs/2005.11401"},
+      "paragraphs": [
+        "Retrieval-augmented generation, or RAG, combines a language model with a search over documents. The model receives the retrieved passages together with the question and bases its answer on them.",
+        "The term comes from a paper of 2020. Retrieval makes it possible to name sources and to update knowledge without training the model again, but the answer can still be wrong if the search misses the right passage."
+      ]
+    }
+  ]
+}

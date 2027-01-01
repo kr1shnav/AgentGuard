@@ -31,6 +31,10 @@ dev = [
 langchain = ["langchain-core>=1.7.5,<2.0"]
 langgraph = ["langgraph==0.6.11"]
 openai-agents = ["openai-agents>=0.28,<0.31"]
+gemini = [  # For examples/mini_research_agent.
+    "langchain-google-genai>=4.6,<5",
+    "python-dotenv>=1.0,<2",
+]
 
 [project.scripts]
 agentguard = "agentguard.cli:main"
@@ -46,7 +50,7 @@ dev-mode-dirs = ["src"]
 
 [tool.pytest.ini_options]
 addopts = "--strict-config --strict-markers"
-testpaths = ["tests"]
+testpaths = ["tests", "examples/mini_research_agent/tests"]
 
 [tool.ruff]
 line-length = 100
