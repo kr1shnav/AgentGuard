@@ -1,5 +1,6 @@
 """The command ``agentguard demo``: its files, its records, and what it never touches."""
 
+import json
 import os
 import re
 import shlex
@@ -14,6 +15,7 @@ from typer.testing import CliRunner
 from agentguard.cli import app
 from agentguard.config import DATABASE_URL_ENV, StorageConfig
 from agentguard.core import AgentRun, RunStatus
+from agentguard.evaluation import create_evaluation_store
 from agentguard.observability import read_trace
 from agentguard.storage import SQLiteStorageBackend, create_storage_backend
 
@@ -66,6 +68,12 @@ def stored_runs(output: Path) -> list[AgentRun]:
     with create_storage_backend(StorageConfig(output / "demo.sqlite")) as storage:
         runs = [storage.get_run(run_id) for run_id in storage.list_run_ids()]
     return sorted(runs, key=lambda run: run.started_at)
+
+
+def evaluations(output: Path):
+    """Return the stored evaluations, the latest first."""
+    with create_evaluation_store(StorageConfig(output / "demo.sqlite")) as store:
+        return store.list()
 
 
 def user_database(path: Path) -> bytes:
@@ -144,15 +152,37 @@ def test_exported_trace_is_the_stored_one(demo) -> None:
         assert len(exported.events) == len(storage.get_events(exported.run.id)) > 0
 
 
-def test_suggested_commands_work(demo) -> None:
-    _, _, result = demo
+def test_second_evaluation_is_a_regression(demo) -> None:
+    _, output, result = demo
+    new, old = evaluations(output)
+    assert "regression" in result.stdout.lower()
+    arguments = ("compare", old.info.id, new.info.id, "--json")
+    comparison = json.loads(
+        invoke("--database-url", output / "demo.sqlite", *arguments, code=1).stdout
+    )
+    assert comparison["verdict"] == "regression"
+
+
+def test_evaluations_are_the_same_every_time(copy) -> None:
+    invoke("demo", "--output", copy)
+    with create_evaluation_store(StorageConfig(copy / "demo.sqlite")) as store:
+        new, old, _, _ = found = store.list()
+        assert store.get_baseline("demo").info.id == old.info.id
+    assert [item.summary.cases.passed for item in found] == [1, 3, 1, 3]
+    assert [item.info.metadata["agent_version"] for item in found] == ["2", "1", "2", "1"]
+
+
+def test_suggested_commands_work(demo, monkeypatch) -> None:
+    _, output, result = demo
     lines = re.findall(r"^\s*agentguard (--database-url .+)$", result.stdout, re.MULTILINE)
-    # Other commands can need another directory, or exit with 1 on purpose.
     commands = [shlex.split(line.replace("\\", "/")) for line in lines]
-    reading = [words for words in commands if words[2] in ("list-runs", "inspect-run")]
-    assert {words[2] for words in reading} == {"list-runs", "inspect-run"}
-    for words in reading:
-        assert invoke(*words).stdout
+    assert [words[2] for words in commands] == [
+        *("list-runs", "inspect-run", "inspect-run", "metrics"),
+        *("show-evaluation", "compare"),
+    ]
+    monkeypatch.chdir(output.parent)  # The paths are relative.
+    for words in commands:
+        assert invoke(*words, code=int(words[2] == "compare")).stdout
 
 
 @pytest.mark.parametrize("options", [()])
@@ -198,7 +228,7 @@ def test_repeated_run_adds(copy) -> None:
     (copy / "notes.txt").write_text("mine", encoding="utf-8")
     invoke("demo", "--output", copy)
     both = stored_runs(copy)
-    assert len(both) == 2 * len(first)
+    assert len(both) == 2 * len(first) == 18
     assert {run.id for run in first} < {run.id for run in both}
     assert set(files(copy)) == OWN | {"notes.txt"}
 

@@ -15,12 +15,27 @@ import typer
 
 import agentguard
 from agentguard.cli._common import database_url, echo, fail, open_storage, write_file
+from agentguard.evaluation import (
+    Comparison,
+    EvaluationResult,
+    EvaluationRunner,
+    Tolerance,
+    Tolerances,
+    Verdict,
+    compare_evaluations,
+    create_evaluation_store,
+    load_dataset,
+    load_evaluators_file,
+)
 from agentguard.observability import PricingTable, write_trace
-from agentguard.storage import StorageError
+from agentguard.storage import StorageBackend, StorageError
 from agentguard.testing import Execution, load_execution
 
 # The same names as in run_demo.py, so that both accept each other's directory.
 MARKER, DATABASE, EXPORT = ".agentguard-demo", "demo.sqlite", "trace.json"
+BASELINE = "demo"
+# The runs take so little time that a busy computer would look like a regression.
+DURATION_TOLERANCE = 2
 EXPORTED = 1  # The recovered run has the most to see.
 
 
@@ -33,10 +48,10 @@ def demo(
         ),
     ] = Path("agentguard-demo"),
 ) -> None:
-    """Record a small agent, and show what AgentGuard finds out about it.
+    """Record and evaluate a small agent, and show what AgentGuard finds out.
 
     It needs no network and no API key: the model is scripted, while the tools,
-    errors, and traces are real. One of the runs fails on purpose.
+    errors, and traces are real. A failed run and a regression are part of the demo.
 
     The demo has a database of its own in the output directory. Another run of the
     demo adds to it.
@@ -111,7 +126,8 @@ def _run(script: Any, source: Path, output: Path) -> list[str]:
     echo("errors, and times are real. Tokens are counted words, prices are invented.")
     problems: list[str] = []
     runs: list[Execution] = []
-    with open_storage(str(output / DATABASE)) as storage:
+    database = str(output / DATABASE)
+    with open_storage(database) as storage:
         for number, scenario in enumerate(script.SCENARIOS, start=1):
             run = load_execution(storage, script.record(storage, scenario), pricing)
             runs.append(run)
@@ -125,11 +141,51 @@ def _run(script: Any, source: Path, output: Path) -> list[str]:
             output / EXPORT,
             lambda stream: write_trace(storage, exported, stream, pricing=pricing),
         )
+        old, new, comparison = _evaluate(script, source, storage, database, pricing)
+    echo("")
+    echo("4. Evaluation: the agent and a new version of it, with the same test cases")
+    for label, report in (("Current:", old), ("New:", new)):
+        summary = report.evaluation.summary.cases
+        echo(f"   {label:<9} {summary.passed} of {summary.total} cases passed")
+    echo(f"   Result:   {comparison.verdict}")
+    for case in comparison.cases:
+        echo(f"             {case.case_id}: {case.reason}")
+    if not old.evaluation.summary.cases.successful or comparison.verdict is not Verdict.REGRESSION:
+        problems.append(f"Evaluation: {comparison.verdict}")
     echo("")
     echo(f"Database:       {output / DATABASE}")
     echo(f"Exported run 2: {output / EXPORT}")
-    _show_commands(script.quote(output / DATABASE), [item.run.id for item in runs])
+    # A short path is easier to read, and works in the directory where the demo was started.
+    here = Path.cwd()
+    shown = output.relative_to(here) if output.is_relative_to(here) else output
+    _show_commands(script.quote(shown / DATABASE), [item.run.id for item in runs])
     return problems
+
+
+def _evaluate(
+    script: Any, source: Path, storage: StorageBackend, database: str, pricing: PricingTable
+) -> tuple[EvaluationResult, EvaluationResult, Comparison]:
+    """Evaluate the current and the new version of the agent, and compare them."""
+
+    def target(version: str) -> Any:
+        # Unlike the targets for the command line, this needs no environment variable.
+        return lambda case, run_id: script.ask(storage, case.input, run_id, version)
+
+    dataset = load_dataset(source / "suite.json")
+    with open_storage(database, create_evaluation_store) as store:
+        runner = EvaluationRunner(
+            storage, load_evaluators_file(source / "evaluators.json"), pricing=pricing, store=store
+        )
+        old, new = (
+            runner.run(dataset, target(version), metadata={"agent_version": version})
+            for version in ("1", "2")
+        )
+        store.set_baseline(BASELINE, old.evaluation.info.id)
+    tolerances = Tolerances(duration_seconds=Tolerance(absolute=DURATION_TOLERANCE))
+    comparison = compare_evaluations(
+        old.evaluation, old.cases, new.evaluation, new.cases, tolerances=tolerances
+    )
+    return old, new, comparison
 
 
 def _show_commands(database: str, runs: list[UUID]) -> None:
@@ -143,6 +199,11 @@ def _show_commands(database: str, runs: list[UUID]) -> None:
     echo(f"{command} inspect-run {recovered}")
     echo(f"{command} inspect-run {failed} --failures")
     echo(f"{command} metrics {recovered}")
+    echo("")
+    echo("See why the new version is worse (compare exits with 1 for a regression):")
+    echo(f"{command} show-evaluation latest --failures")
+    tolerance = f"--tolerance duration_seconds={DURATION_TOLERANCE}"
+    echo(f"{command} compare {BASELINE} latest {tolerance}")
 
 
 __all__ = ["demo", "demo_directory"]
