@@ -292,7 +292,9 @@ def test_evaluator_errors(invoke) -> None:
 def test_baseline_and_comparison(invoke) -> None:
     good = evaluate(invoke)["info"]["id"]
     bad = evaluate(invoke, "agent:bad")["info"]["id"]
-    invoke("set-baseline", "main", good)
+    document = json.loads(invoke("set-baseline", "main", good, "--json").stdout)
+    assert document == {"baseline": "main", "evaluation_id": good}
+    assert invoke("set-baseline", "main", good).stdout == f"Baseline main is evaluation {good}.\n"
     assert "Baseline main" in invoke("list-evaluations").stdout
     listed = json.loads(invoke("list-evaluations", "--json").stdout)
     assert {item["info"]["id"]: item["baselines"] for item in listed} == {good: ["main"], bad: []}

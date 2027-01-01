@@ -380,6 +380,7 @@ def set_baseline(
     ctx: typer.Context,
     name: Annotated[str, typer.Argument(help="Name of the baseline, such as main.")],
     evaluation: Annotated[str, typer.Argument(help=EVALUATION_HELP)],
+    as_json: JsonOption = False,
 ) -> None:
     """Give a complete evaluation a baseline name, replacing its previous evaluation."""
     if name == LATEST:
@@ -390,7 +391,10 @@ def set_baseline(
             store.set_baseline(name, found.info.id)
         except ValueError as exc:
             fail(str(exc), code=2)
-    echo(f"Baseline {name} is evaluation {found.info.id}.")
+    if as_json:
+        echo_json({"baseline": name, "evaluation_id": str(found.info.id)})
+    else:
+        echo(f"Baseline {name} is evaluation {found.info.id}.")
 
 
 COMMANDS: Mapping[str, Callable[..., None]] = {
