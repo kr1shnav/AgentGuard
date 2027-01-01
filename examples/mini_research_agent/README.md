@@ -177,7 +177,7 @@ uv run python -m pytest examples/mini_research_agent/tests/test_gemini_smoke.py 
 | `GOOGLE_API_KEY is not set` | Add the key to `.env` in this directory, or set the variable |
 | `Gemini refused the API key` | Create a new key. A key of Vertex AI or of another Google service does not work |
 | `This model is not available` | Set `GEMINI_MODEL` to a model of the [list](https://ai.google.dev/gemini-api/docs/models) |
-| `The quota or the rate limit ... is exhausted` | Wait, or look at your limits in AI Studio. An evaluation needs about 10 model calls, `check-regression` about 16 |
+| `The quota or the rate limit ... is exhausted` | Wait, or look at your limits in AI Studio. In one check, an evaluation needed 12 model calls, and `check-regression` 19 |
 | `No module named 'src.cli'` | Change to `examples\mini_research_agent` first |
 | `No module named 'langchain_google_genai'` | Run `uv sync --extra gemini` |
 | `agentguard` does not find the run | Set the same `AGENTGUARD_DATABASE_URL` in both windows |
